@@ -1,0 +1,3190 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta name="robots" content="noindex, nofollow">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KANG'S TRAVEL — 나의 여행 지도</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700;900&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet">
+<style>
+  :root{
+    --bg:#15181c; --ocean:#1a1d22; --land:#2d3034; --land-hi:#383b40; --border:#45484d;
+    --copper:#c8783a; --copper-hi:#e3a160; --copper-lo:#7c4320;
+    --sand:#bfae95;
+    --white:#f3f1ee; --gray:#9a9da2; --gray-dim:#6f7277; --line:#3a3d42;
+    --visited:var(--copper); --planned:var(--sand);
+    /* 라틴: 휴머니스트 산세리프 / 한글: 고딕(Pretendard) */
+    --sans:"Gill Sans","Gill Sans MT","Lato","Pretendard",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--white);font-family:var(--sans);
+    -webkit-font-smoothing:antialiased}
+  svg#map{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab}
+  svg#map:active{cursor:grabbing}
+  body.adding svg#map{cursor:crosshair}
+
+  /* 세계 단계: 3D 지구본 (나라부터는 평면 상세 지도) */
+  svg#map{transition:opacity .8s ease}
+  canvas#globe{position:fixed;inset:0;display:block;cursor:grab;transition:opacity .8s ease;z-index:1}
+  canvas#globe:active{cursor:grabbing}
+  canvas#globe.on-country{cursor:pointer}
+  body.adding canvas#globe{cursor:crosshair}
+  body.globe svg#map{opacity:0;pointer-events:none}
+  body:not(.globe) canvas#globe{opacity:0;pointer-events:none}
+  /* 우주 배경: 지구본 단계에서만 */
+  canvas#space{position:fixed;inset:0;display:block;z-index:0;pointer-events:none;transition:opacity 1s ease}
+  body:not(.globe) canvas#space{opacity:0}
+
+  /* ---------- 지도 ---------- */
+  .sphere{fill:var(--ocean);stroke:none}
+  /* 확대하면 바다(구) 도형이 화면보다 수백 배 커져 매 프레임 다시 칠하는 비용이 크다:
+     대신 같은 색을 평면 배경으로 깔고 구 도형은 숨긴다 */
+  svg#map.deep{background:var(--ocean)} svg#map.deep .sphere{display:none}
+  .country{fill:var(--land);stroke:none;transition:fill .5s, opacity .6s}
+  .country:hover{fill:var(--land-hi)}
+  .country.visited{fill:url(#copper);cursor:pointer}
+  .country.planned{fill:#4a3d30;cursor:pointer}
+  .country.visited:hover,.country.planned:hover{filter:brightness(1.12)}
+  .country.dim{opacity:.75}
+  #shade,#borders,#adminLabels{pointer-events:none}
+  .country.covered{opacity:0;pointer-events:none}
+
+  /* 행정구역: 구리빛 면 + 얇은 경계선, 다녀온 구역은 밝게 */
+  .adm{fill:url(#copperFocus);stroke:rgba(40,20,8,.6);stroke-width:.8;vector-effect:non-scaling-stroke;
+    stroke-linejoin:round}
+  .adm.pc{fill:#4a3d30;stroke:rgba(191,174,149,.35)}
+  .adm.out{stroke:rgba(40,20,8,.25);fill:url(#cfOut)}
+  .adm.out:hover{fill:url(#cfOutHover)}
+  #admin .adm{transition:stroke-opacity .4s}
+  #admin.hide1 .adm.l1, #admin.hide2 .adm.l2{stroke-opacity:0}
+  #admin.hide2 ~ #adminLabels text{opacity:0}
+  /* CSS filter는 확대·축소 때마다 다시 계산돼 무거우므로, 밝기를 바꾼 그라데이션을 미리 만들어 쓴다 */
+  .adm:hover{fill:url(#cfHover)}
+  .adm.visited{fill:url(#cfVisited);cursor:pointer}
+  .adm.planned{fill:url(#cfPlanned);cursor:pointer}
+  .adm.cur{fill:url(#cfCur);stroke:#fbd9ad;stroke-width:1.6}
+  .adm-label{font-family:var(--sans);font-weight:700;fill:rgba(38,20,8,.82);
+    text-anchor:middle;transition:opacity .3s}
+  .adm-label.visited,.adm-label.cur{fill:#26140a}
+  .adm-label.off{opacity:0}
+  #shade{mix-blend-mode:multiply;opacity:0}
+  .mesh{fill:none;stroke:var(--border);stroke-width:.6;vector-effect:non-scaling-stroke}
+  .outline{fill:none;vector-effect:non-scaling-stroke}
+  .outline.visited{stroke:var(--copper-hi);stroke-width:.9;stroke-opacity:.7}
+  .outline.planned{stroke:var(--sand);stroke-width:.9;stroke-dasharray:3 3;stroke-opacity:.8}
+
+  .label{font-family:var(--sans);font-weight:400;fill:var(--gray-dim);text-anchor:middle;pointer-events:none;
+    letter-spacing:.1em;transition:opacity .6s}
+  .label.reg{fill:#c9a383}
+  .label.hide{opacity:0}
+
+  /* 마커 (지역·도시·여행지): 원형 표식 + 세로 안내선 + 3줄 라벨 */
+  .marker{cursor:pointer}
+  .marker .mk{transition:opacity .3s}
+  .marker .ring{fill:rgba(21,24,28,.35);stroke:var(--white);stroke-width:1.3}
+  .marker .dot{fill:var(--white)}
+  .marker .lead{stroke:var(--white);stroke-width:1;opacity:.55}
+  .marker .t1{font-weight:700;font-size:12.5px;letter-spacing:.12em;fill:var(--copper-hi);text-transform:uppercase}
+  .marker .t2{font-weight:700;font-size:16px;fill:var(--white)}
+  .marker .t3{font-weight:400;font-size:12.5px;fill:#d9d5cf}
+  .marker text{paint-order:stroke;stroke:rgba(18,20,24,.78);stroke-width:3.5px;stroke-linejoin:round}
+  .marker.planned .ring{stroke:var(--sand);stroke-dasharray:2.4 2}
+  .marker.planned .dot{fill:var(--sand)}
+  .marker.planned .t1{fill:var(--sand)}
+  .marker:hover .ring,.marker.hl .ring,.marker.sel .ring{fill:rgba(200,120,58,.35);stroke:var(--copper-hi)}
+  .marker:hover .lead,.marker.hl .lead,.marker.sel .lead{opacity:1;stroke:var(--copper-hi)}
+  /* 여행지는 이름만 늘 보이고, 날짜·메모는 강조될 때 */
+  .marker.place .t2,.marker.place .t3{opacity:0;transition:opacity .25s}
+  .marker.place:hover .t2,.marker.place:hover .t3,.marker.place.hl .t2,.marker.place.hl .t3,
+  .marker.place.sel .t2,.marker.place.sel .t3{opacity:1}
+  /* 지역 지도의 다녀온 스팟: 작은 구리색 점 + 이름 */
+  .marker.spot .lead,.marker.spot .t2,.marker.spot .t3,.marker.spot .dot{display:none}
+  .marker.spot .ring{fill:var(--copper);stroke:#fff;stroke-width:1.3;filter:drop-shadow(0 0 4px rgba(227,161,96,.8))}
+  .marker.spot .t1{font-size:11px;letter-spacing:.04em;text-transform:none;fill:#fff;font-weight:700}
+  .marker.spot:hover .ring{fill:var(--copper-hi);stroke:#fff}
+  .crowd .marker.spot .t1{opacity:0;transition:opacity .2s}
+  .crowd .marker.spot:hover .t1{opacity:1}
+  /* 사진 속 장소 핀: 골프장은 초록, 그 밖은 하늘색 */
+  .marker.psp{--pc:#8fd3e8}
+  .marker.psp.golf{--pc:#9ccf7a}
+  .marker.psp .lead{stroke:var(--pc)}
+  .marker.psp .ring{fill:rgba(20,24,28,.55);stroke:var(--pc);stroke-width:2}
+  .marker.psp .dot{fill:var(--pc)}
+  .marker.psp .t1{fill:#fff;text-transform:none;letter-spacing:.02em}
+  .marker.psp .t1{font-size:15px}
+  .marker.psp .t2{fill:var(--pc);font-size:10.5px;letter-spacing:.16em}
+  .marker.psp .t3{font-size:10.5px}
+  .marker.psp:hover .ring{fill:var(--pc)}
+  .marker .mk{animation:rise .7s cubic-bezier(.2,.9,.3,1) both}
+  @keyframes rise{from{opacity:0;translate:0 8px}to{opacity:1;translate:0 0}}
+
+  /* 비네트 */
+  #vignette{position:fixed;inset:0;pointer-events:none;z-index:2;
+    background:radial-gradient(ellipse 520px 360px at 0 0, rgba(21,24,28,.85), transparent 75%),
+               radial-gradient(ellipse 360px 240px at 0 100%, rgba(21,24,28,.8), transparent 75%),
+               radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0,0,0,.55) 100%)}
+  /* 지구본 화면은 배경이 검정이라 모서리 회색 그늘이 뿌옇게 보인다: 가장자리 어둡게만 남긴다 */
+  body.globe #vignette{background:radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0,0,0,.55) 100%)}
+
+  /* ---------- 인트로 ---------- */
+  #intro{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:6;pointer-events:none;text-align:center;
+    transition:opacity 1.4s ease, transform 1.4s ease}
+  body.ready #intro{opacity:0;transform:translate(-50%,-54%)}
+  #intro h1{font-weight:300;font-size:clamp(38px,6.5vw,80px);letter-spacing:.24em;margin-right:-.24em}
+  #intro p{margin-top:14px;font-weight:700;font-size:26px;letter-spacing:.2em;color:var(--copper-hi);margin-right:-.2em}
+
+  .hud{position:fixed;z-index:5;opacity:0;transition:opacity 1.2s .9s}
+  body.ready .hud{opacity:1}
+
+  /* 제목 주석 (왼쪽 위) */
+  #title{top:40px;left:48px;max-width:min(440px,60vw);pointer-events:none}
+  #crumbs{font-size:11px;font-weight:700;letter-spacing:.2em;color:var(--gray-dim);pointer-events:auto;margin-bottom:14px}
+  #crumbs span{cursor:pointer;transition:color .2s} #crumbs span:hover{color:var(--copper-hi)}
+  #crumbs i{font-style:normal;margin:0 9px;opacity:.6}
+  #tName{font-weight:300;font-size:clamp(34px,4.4vw,54px);letter-spacing:.06em;line-height:1.05}
+  #tName .flag{display:inline-block;height:.74em;width:auto;margin:0 .32em .04em 0;vertical-align:baseline;border-radius:3px;
+    box-shadow:0 0 0 1px rgba(255,255,255,.14), 0 4px 14px rgba(0,0,0,.45);opacity:0;transition:opacity .6s}
+  #tName .flag.on{opacity:1}
+  #tName small{display:block;font-size:13px;font-weight:700;letter-spacing:.22em;color:var(--copper-hi);margin-top:10px}
+  body.globe #tName small{font-size:26px;letter-spacing:.14em;margin-top:14px}   /* 지구본 화면 부제(인생은 한번뿐이다)는 2배 */
+  #tStat{font-weight:900;font-size:22px;margin-top:16px;letter-spacing:.02em}
+  #tDesc{font-weight:300;font-size:15px;color:var(--gray);margin-top:4px;line-height:1.5}
+  #tLine{width:56px;height:1px;background:var(--gray);margin:20px 0 0 2px;opacity:.55}
+
+  /* 미니 위치 지도 (왼쪽 아래) */
+
+  /* 원형 통계 (오른쪽 아래) */
+  #ring{left:48px;bottom:74px;display:flex;align-items:center;gap:22px;transition:opacity .5s}
+  #ring svg{width:96px;height:96px;transform:rotate(-90deg)}
+  #ring .track{fill:none;stroke:var(--line);stroke-width:1.5}
+  #ring .arc{fill:none;stroke:var(--copper);stroke-width:2.5;stroke-linecap:round;transition:stroke-dashoffset 1.2s cubic-bezier(.3,.9,.3,1)}
+  #ring .pct{position:absolute;width:96px;text-align:center;font-weight:700;font-size:17px;color:var(--copper-hi)}
+  #ring .cap{font-weight:300;font-size:15px;color:var(--gray);line-height:1.45;max-width:200px}
+  body.city #ring{opacity:0;pointer-events:none}
+
+  /* 범례 · 추가 버튼 (오른쪽 위) */
+  #tools{top:40px;right:48px;display:flex;flex-direction:column;align-items:flex-end;gap:18px;transition:right .7s cubic-bezier(.2,.8,.2,1), opacity 1.2s .9s}
+  body.city #tools{right:calc(min(380px,88vw) + 64px)}
+  #addBtn{display:flex;align-items:center;gap:12px;background:none;border:0;color:var(--white);cursor:pointer;font:inherit;
+    font-size:11px;font-weight:700;letter-spacing:.2em}
+  #addBtn .c{width:46px;height:46px;border-radius:50%;border:1.5px solid var(--gray-dim);display:grid;place-items:center;
+    font-size:22px;font-weight:300;transition:.3s}
+  #addBtn:hover .c{border-color:var(--copper-hi);color:var(--copper-hi)}
+  body.adding #addBtn .c{transform:rotate(45deg);border-color:var(--copper-hi);color:var(--copper-hi)}
+  /* 검색창 (위 가운데) */
+  #search{top:40px;left:50%;transform:translateX(-50%);width:min(440px,34vw);transition:left .7s cubic-bezier(.2,.8,.2,1), width .7s cubic-bezier(.2,.8,.2,1), opacity 1.2s .9s}
+  body.city #search{left:calc((100vw - min(380px,88vw) - 24px) / 2);width:min(300px,24vw)}
+  #search .sbox{display:flex;align-items:center;gap:12px;height:46px;padding:0 14px 0 18px;border:1px solid rgba(255,255,255,.12);border-radius:23px;
+    background:rgba(8,10,14,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:border-color .3s, background .3s, box-shadow .3s}
+  #search .sbox:hover{border-color:rgba(255,255,255,.22)}
+  #search .sbox:focus-within{border-color:rgba(227,161,96,.55);background:rgba(10,12,16,.82);box-shadow:0 0 0 4px rgba(200,120,58,.07), 0 12px 40px rgba(0,0,0,.55)}
+  #search svg{flex:none;width:16px;height:16px;stroke:var(--gray);fill:none;stroke-width:1.6;transition:stroke .3s}
+  #search .sbox:focus-within svg{stroke:var(--copper-hi)}
+  #sInput{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--white);font:inherit;font-size:14px;letter-spacing:.04em}
+  #sInput::placeholder{color:var(--gray-dim);font-size:11px;font-weight:700;letter-spacing:.16em}
+  #search kbd{flex:none;font:inherit;font-size:10px;color:var(--gray-dim);border:1px solid var(--line);border-radius:4px;padding:1px 6px;transition:opacity .2s}
+  #search .sbox:focus-within kbd{opacity:0}
+  #sList{display:none;margin-top:8px;padding:6px 0;list-style:none;border:1px solid rgba(255,255,255,.1);border-radius:14px;
+    background:rgba(10,12,16,.94);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 18px 50px rgba(0,0,0,.6);
+    max-height:min(420px,60vh);overflow-y:auto}
+  #search.open #sList{display:block}
+  #sList li{display:flex;align-items:center;gap:12px;padding:10px 18px;cursor:pointer;transition:background .15s}
+  #sList li.on{background:rgba(200,120,58,.13)}
+  #sList .k{flex:none;width:64px;text-align:center;font-size:9px;font-weight:700;letter-spacing:.16em;color:var(--copper-hi);
+    border:1px solid rgba(227,161,96,.32);border-radius:3px;padding:3px 0}
+  #sList .k.w{color:var(--gray);border-color:var(--line)}
+  #sList .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  #sList .n{font-size:14px;color:var(--white);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #sList .n b{color:var(--copper-hi);font-weight:700}
+  #sList .s{font-size:11px;color:var(--gray);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #sList .st{flex:none;width:8px;height:8px;border-radius:2px}
+  #sList .st.visited{background:var(--copper)} #sList .st.planned{background:var(--sand)}
+  #sList .msg{cursor:default;color:var(--gray);font-size:12px;letter-spacing:.04em}
+  #sList .more{color:var(--gray);font-size:12px}
+  #sList .more em{font-style:normal;color:var(--copper-hi)}
+  /* 검색한 곳 표시 (평면 지도) */
+  .spin .pulse{fill:none;stroke:var(--copper-hi);stroke-width:1.5;transform-box:fill-box;transform-origin:center;animation:spPulse 1.8s ease-out infinite}
+  .spin .pulse.b{animation-delay:.9s}
+  .spin .core{fill:var(--copper-hi);stroke:#1a0f07;stroke-width:1.5}
+  @keyframes spPulse{from{transform:scale(.5);opacity:1}to{transform:scale(3.4);opacity:0}}
+  #legend{display:flex;flex-direction:column;gap:7px;align-items:flex-end;font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--gray)}
+  #legend em{display:inline-block;width:10px;height:10px;margin-left:10px;vertical-align:-1px;border-radius:2px}
+  body.city #legend{opacity:0}
+  /* 메인(지구본): 최근 다녀온 스팟 */
+  #recent{position:fixed;right:48px;top:200px;z-index:5;width:250px;text-align:right;opacity:0;pointer-events:none;transform:translateX(16px);transition:opacity .6s,transform .6s}
+  body.globe #recent{opacity:1;pointer-events:auto;transform:none}
+  #recent .rh{font-size:10.5px;font-weight:700;letter-spacing:.24em;color:var(--copper-hi);padding-bottom:12px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,.1)}
+  #recent ol{list-style:none;margin:0;padding:0;max-height:calc(100vh - 290px);overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain}
+  #recent ol::-webkit-scrollbar{display:none}
+  #recent li{position:relative;padding:10px 14px 10px 0;cursor:pointer;opacity:0;animation:recentIn .5s ease forwards}
+  #recent li::after{content:"";position:absolute;right:0;top:14px;bottom:14px;width:2px;background:var(--copper);transform:scaleY(.25);opacity:.35;transition:transform .3s,opacity .3s}
+  #recent li:hover::after{transform:none;opacity:1}
+  #recent .d{display:block;font-size:10px;font-weight:700;letter-spacing:.16em;color:var(--gray)}
+  #recent .n{display:block;font-size:14.5px;font-weight:700;color:var(--white);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .25s}
+  #recent .s{display:block;font-size:11px;color:var(--gray-dim);margin-top:2px}
+  #recent li:hover .n{color:var(--copper-hi)}
+  #recent li.golf .n::before{content:"⛳ ";font-size:12px}
+  @keyframes recentIn{from{opacity:0;transform:translateX(10px)}to{opacity:1;transform:none}}
+
+  #hint{left:50%;bottom:22px;transform:translateX(-50%);font-size:11px;letter-spacing:.16em;color:var(--gray-dim);white-space:nowrap}
+  #attr{position:fixed;right:20px;bottom:10px;z-index:5;font-size:10px;color:var(--gray-dim);opacity:0;transition:opacity .6s}
+  #attr a{color:inherit} #attr.show{opacity:1}
+
+  #toast{position:fixed;left:50%;top:100px;transform:translate(-50%,-10px);padding:11px 22px;z-index:8;border-radius:999px;
+    background:rgba(21,24,28,.92);border:1px solid var(--line);font-size:14px;opacity:0;pointer-events:none;transition:.35s}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  #tip{position:fixed;pointer-events:none;font-size:12px;font-weight:700;letter-spacing:.08em;padding:6px 10px;
+    background:rgba(21,24,28,.95);border:1px solid var(--line);opacity:0;transition:opacity .15s;z-index:9;white-space:nowrap}
+
+  /* ---------- 여행지 패널 ---------- */
+  #panel{position:fixed;top:24px;right:24px;bottom:24px;width:min(380px,88vw);z-index:4;overflow-y:auto;overflow-x:hidden;
+    padding:44px 34px 40px;background:rgba(20,22,26,.94);border:1px solid var(--line);backdrop-filter:blur(10px);
+    transform:translateX(calc(100% + 40px));transition:transform .7s cubic-bezier(.2,.8,.2,1)}
+  #panel.open{transform:none}
+  #panel .kicker{font-size:11px;font-weight:700;letter-spacing:.22em;color:var(--copper-hi)}
+  #panel h2{font-weight:300;font-size:36px;letter-spacing:.04em;margin-top:8px}
+  #panel .sum{font-weight:900;font-size:18px;margin-top:14px}
+  #panel .sum span{font-weight:300;color:var(--gray);font-size:14px;margin-left:6px}
+  #panel ul{list-style:none;margin-top:26px;border-top:1px solid var(--line)}
+  #panel li{padding:18px 12px;margin:0 -12px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .25s}
+  #panel li.hl{background:rgba(255,255,255,.04)}
+  #panel li.sel{background:rgba(200,120,58,.1);box-shadow:inset 2px 0 0 var(--copper-hi)}
+  #panel li .meta{font-size:10.5px;font-weight:700;letter-spacing:.18em;color:var(--copper-hi)}
+  #panel li.planned .meta{color:var(--sand)}
+  #panel li .nm{font-weight:700;font-size:17px;margin-top:5px}
+  #panel li .note{font-weight:300;font-size:14px;line-height:1.6;margin-top:6px;color:var(--gray)}
+  #panel li .acts{display:flex;gap:16px;margin-top:10px}
+  #panel li .acts button{background:none;border:0;color:var(--gray-dim);cursor:pointer;padding:0;font:inherit;
+    font-size:10px;font-weight:700;letter-spacing:.16em}
+  #panel li .acts button:hover{color:var(--white)}
+  #panel li .del:hover{color:#e0705a!important}
+  #panel li:not(.has) .loc{color:var(--copper-hi)}
+  /* 사진 속 장소 */
+  #spots{margin-top:34px}
+  #spots .sh{font-size:11px;font-weight:700;letter-spacing:.22em;color:var(--copper-hi);padding-bottom:12px;border-bottom:1px solid var(--line)}
+  #spots .sw{font-size:13px;color:var(--gray);margin-top:16px;line-height:1.6}
+  #spots .sw a{color:var(--copper-hi)}
+  #spots .sk{font-size:10px;font-weight:700;letter-spacing:.2em;color:var(--gray);margin:22px 0 4px}
+  #spots .sk b{color:var(--white);margin-left:4px}
+  #spots .sk.golf{color:#9ccf7a}
+  #spots .srow{padding:14px 12px;margin:0 -12px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .25s}
+  #spots .srow:hover{background:rgba(255,255,255,.04)}
+  #spots .stx{display:flex;flex-direction:column;gap:3px}
+  #spots .nm{font-weight:700;font-size:16px}
+  #spots .or{font-size:11.5px;color:var(--gray-dim)}
+  #spots .mt{font-size:10.5px;font-weight:700;letter-spacing:.14em;color:var(--copper-hi);margin-top:2px}
+  #spots .sth{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:10px}
+  #spots .th{width:auto;height:auto;aspect-ratio:1;min-width:0;background:#24282e;border-radius:2px;overflow:hidden;position:relative;flex:none}
+  #spots .th img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s}
+  #spots .srow:hover .th img{transform:scale(1.06)}
+  #spots .th.v::after{content:"";position:absolute;left:50%;top:50%;margin:-6px 0 0 -4px;border:6px solid transparent;border-left:10px solid rgba(255,255,255,.9);border-right:0}
+  #spots .th.more{display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--gray)}
+  /* 스크롤바는 숨기고 스크롤은 그대로 (패널·입력창·사진 목록 등 모든 스크롤 영역) */
+  *{scrollbar-width:none;-ms-overflow-style:none}
+  *::-webkit-scrollbar{display:none;width:0;height:0}
+  #panel .empty{font-weight:300;font-size:15px;color:var(--gray);margin-top:28px;line-height:1.7}
+
+  /* ---------- 입력 카드 ---------- */
+  #modal{position:fixed;inset:0;display:none;place-items:center;background:rgba(8,9,11,.65);z-index:10}
+  #modal.show{display:grid}
+  #modal form{width:min(380px,90vw);padding:32px 30px 26px;background:#1b1e23;border:1px solid var(--line)}
+  #modal h3{font-size:11px;font-weight:700;letter-spacing:.22em;color:var(--copper-hi)}
+  #modal label{display:block;font-size:10px;font-weight:700;letter-spacing:.2em;color:var(--gray-dim);margin:18px 0 4px}
+  #modal input,#modal textarea{width:100%;background:transparent;border:0;border-bottom:1px solid var(--line);
+    color:var(--white);font:inherit;font-size:16px;padding:6px 0;outline:none}
+  #modal input:focus,#modal textarea:focus{border-color:var(--copper-hi)}
+  #modal textarea{resize:vertical;min-height:54px}
+  .seg{display:flex;gap:8px}
+  .seg input{display:none}
+  .seg label{flex:1;margin:0!important;text-align:center;padding:10px;border:1px solid var(--line);cursor:pointer;
+    font-size:12px!important;letter-spacing:.06em!important;color:var(--gray)!important}
+  .seg input#stV:checked+label{border-color:var(--copper);color:var(--copper-hi)!important;background:rgba(200,120,58,.08)}
+  .seg input#stP:checked+label{border-color:var(--sand);color:var(--sand)!important;background:rgba(191,174,149,.08)}
+  #modal .btns{display:flex;justify-content:flex-end;gap:10px;margin-top:26px}
+  #modal button{font:inherit;font-size:11px;font-weight:700;letter-spacing:.18em;padding:11px 20px;cursor:pointer;
+    background:none;border:1px solid var(--line);color:var(--white)}
+  #modal button[type=submit]{background:var(--copper);border-color:var(--copper)}
+
+  /* ---------- 여행 기록하기 (사진·영상) ---------- */
+  body.rec #addBtn .c{transform:rotate(45deg);border-color:var(--copper-hi);color:var(--copper-hi)}
+  #rec{position:fixed;inset:0;display:none;place-items:center;background:rgba(6,7,9,.72);backdrop-filter:blur(3px);z-index:11}
+  #rec.show{display:grid}
+  #rec .card{width:min(940px,94vw);max-height:92vh;display:flex;flex-direction:column;background:#1a1d22;border:1px solid var(--line);
+    box-shadow:0 30px 80px rgba(0,0,0,.6);animation:recIn .35s cubic-bezier(.2,.8,.2,1)}
+  @keyframes recIn{from{opacity:0;transform:translateY(14px)}}
+  #rec header{display:flex;align-items:center;justify-content:space-between;padding:22px 28px 0}
+  #rec h3{font-size:11px;font-weight:700;letter-spacing:.22em;color:var(--copper-hi)}
+  #rec .x{background:none;border:0;color:var(--gray);font-size:26px;font-weight:300;cursor:pointer;line-height:1}
+  #rec .x:hover{color:var(--white)}
+  #rec .cols{display:grid;grid-template-columns:1.1fr 1fr;gap:28px;padding:18px 28px 6px;overflow-y:auto;min-height:0}
+  @media (max-width:760px){ #rec .cols{grid-template-columns:1fr} }
+  #rec label{display:block;font-size:10px;font-weight:700;letter-spacing:.2em;color:var(--gray-dim);margin:16px 0 4px}
+  #rec .fields>label:first-child{margin-top:0}
+  #rec input:not([type=checkbox]):not([type=radio]),#rec textarea{width:100%;background:transparent;border:0;border-bottom:1px solid var(--line);
+    color:var(--white);font:inherit;font-size:15px;padding:6px 0;outline:none;color-scheme:dark}
+  #rec input:focus,#rec textarea:focus{border-color:var(--copper-hi)}
+  #rec textarea{resize:vertical;min-height:48px}
+  #rec input.auto{color:var(--copper-hi)}
+  #rec .row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  #rec .drop{border:1px dashed #4a4e55;padding:26px 18px;text-align:center;transition:.25s;background:rgba(255,255,255,.015)}
+  #rec .drop.over{border-color:var(--copper-hi);background:rgba(200,120,58,.07)}
+  #rec .drop svg{width:34px;height:34px;stroke:var(--copper-hi);fill:none;stroke-width:1.3;margin-bottom:8px}
+  #rec .drop b{display:block;font-weight:700;font-size:15px}
+  #rec .drop span{display:block;font-weight:300;font-size:13px;color:var(--gray);margin-top:5px}
+  #rec .pick{display:flex;gap:8px;justify-content:center;margin-top:16px}
+  #rec button.b{font:inherit;font-size:10.5px;font-weight:700;letter-spacing:.16em;padding:10px 14px;cursor:pointer;
+    background:none;border:1px solid var(--line);color:var(--white);transition:.2s}
+  #rec button.b{white-space:nowrap;flex:none}
+  #rec button.b:hover{border-color:var(--copper-hi);color:var(--copper-hi)}
+  #rec .stat{font-size:12px;color:var(--gray);margin:14px 0 8px;line-height:1.6;min-height:1em}
+  #rec .stat .lnk{background:none;border:0;border-bottom:1px solid var(--copper-hi);color:var(--copper-hi);font:inherit;font-size:12px;cursor:pointer;margin-left:6px;padding:0}
+  #rec .stat em{font-style:normal;color:var(--copper-hi);font-weight:700}
+  #rec .grid{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px;max-height:300px;overflow-y:auto}
+  #rec .grid li{position:relative;aspect-ratio:1;background:#24282e;overflow:hidden;border-radius:2px}
+  #rec .grid img{width:100%;height:100%;object-fit:cover;display:block}
+  #rec .grid .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:10px;font-weight:700;letter-spacing:.14em;color:var(--gray-dim)}
+  #rec .grid .bd{position:absolute;left:4px;bottom:4px;display:flex;gap:3px}
+  #rec .grid .bd i{font-style:normal;font-size:9px;font-weight:700;padding:2px 4px;background:rgba(0,0,0,.65);color:var(--white);border-radius:2px}
+  #rec .grid .bd i.g{color:var(--copper-hi)}
+  #rec .grid .rm{position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(0,0,0,.7);
+    color:#fff;font-size:13px;line-height:20px;cursor:pointer;opacity:0;transition:.2s}
+  #rec .grid li:hover .rm{opacity:1}
+  #rec .psearch{display:flex;gap:8px;align-items:flex-end}
+  #rec .qlist{list-style:none;margin-top:4px;max-height:170px;overflow-y:auto}
+  #rec .qlist li{padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
+  #rec .qlist li:hover{background:rgba(255,255,255,.04)}
+  #rec .qlist li small{display:block;color:var(--gray-dim);font-size:11.5px;margin-top:2px}
+  #rec .hier{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font-size:13px;color:var(--gray)}
+  #rec .hier b{color:var(--white);font-weight:700}
+  #rec .hier img{height:12px;vertical-align:-1px;margin-right:6px;border-radius:2px}
+  #rec .seg label{margin:0!important}
+  .seg input#rsV:checked+label{border-color:var(--copper);color:var(--copper-hi)!important;background:rgba(200,120,58,.08)}
+  .seg input#rsP:checked+label{border-color:var(--sand);color:var(--sand)!important;background:rgba(191,174,149,.08)}
+  #rec .chk{display:none;align-items:center;gap:8px;font-size:13px!important;letter-spacing:0!important;color:var(--white)!important;
+    margin-top:18px!important;cursor:pointer;font-weight:400!important}
+  #rec .chk.on{display:flex}
+  #rec .chk input{accent-color:var(--copper)}
+  #rec .clist{list-style:none;font-size:12.5px;color:var(--gray);margin-top:6px;line-height:1.7}
+  #rec footer{display:flex;align-items:center;gap:10px;padding:18px 28px 22px;border-top:1px solid var(--line);margin-top:14px}
+  #rec footer .msg{flex:1;font-size:12.5px;color:var(--gray)}
+  #rec footer .pri{background:var(--copper);border-color:var(--copper)}
+  #rec footer .pri:hover{color:#fff;filter:brightness(1.1)}
+  #rec footer .pri:disabled{opacity:.5;cursor:wait}
+  body.recEdit #rec .newOnly{display:none!important}
+
+  /* 패널 안 사진 줄 */
+  #panel .thumbs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:12px;max-width:100%}
+  #panel .th{width:auto;height:auto;aspect-ratio:1;min-width:0;background:#24282e;border-radius:2px;overflow:hidden;position:relative;cursor:zoom-in;flex:none}
+  #panel .th img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s}
+  #panel .th:hover img{transform:scale(1.08)}
+  #panel .th.v::after{content:"";position:absolute;left:50%;top:50%;margin:-6px 0 0 -4px;border:6px solid transparent;border-left:10px solid rgba(255,255,255,.9);border-right:0}
+  #panel .th.more{display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--gray)}
+
+  /* 사진·영상 크게 보기 */
+  #lb{position:fixed;inset:0;z-index:12;background:rgba(4,5,6,.94);display:none;align-items:center;justify-content:center}
+  #lb.show{display:flex}
+  #lb .stage{max-width:88vw;max-height:84vh;display:grid;place-items:center}
+  #lb .head,#lb .memo,#lb .cap,#lb>button{z-index:3;text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 14px rgba(0,0,0,.6)}
+  #lb .memo:focus,#lb .memo:not(:placeholder-shown){background:rgba(10,11,13,.55)}
+  /* 전체 사진 목록 */
+  #lb .gbtn{top:26px;left:30px;display:flex;align-items:center;gap:10px;font:inherit;font-size:10.5px;font-weight:700;letter-spacing:.2em;
+    color:var(--gray);padding:9px 14px;border:1px solid rgba(255,255,255,.14)!important;z-index:3}
+  #lb .gbtn svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.4}
+  #lb .gbtn:hover{color:var(--copper-hi);border-color:rgba(227,161,96,.5)!important}
+  #lb .x{z-index:6}
+  #lb .gal{position:absolute;inset:0;z-index:5;overflow-y:auto;background:#1d1f23;opacity:0;visibility:hidden;transition:opacity .45s,visibility 0s .45s}
+  #lb.grid .gal{opacity:1;visibility:visible;transition:opacity .45s}
+  #lb.grid .gbtn{opacity:0;pointer-events:none}
+  #lb .gin{max-width:1240px;margin:0 auto;padding:110px 56px 90px}
+  #lb .gal .sub{font-size:30px;font-weight:300;line-height:1.45;color:#77797e;letter-spacing:.01em}
+  #lb .gal h2{margin-top:20px;font-size:32px;font-weight:400;color:var(--white);display:flex;align-items:baseline;gap:16px}
+  #lb .gal h2 .u{border-bottom:3px solid var(--white);padding-bottom:4px;cursor:pointer}
+  #lb .gal h2 small{font-size:14px;font-weight:700;letter-spacing:.18em;color:var(--copper-hi)}
+  #lb .gwrap{display:flex;flex-wrap:wrap;gap:14px;margin-top:60px}
+  #lb .gwrap::after{content:"";flex-grow:999999}
+  #lb .gi{position:relative;overflow:hidden;background:#26292e;cursor:zoom-in;animation:gIn .7s cubic-bezier(.2,.8,.2,1) both}
+  #lb .gi i{display:block}
+  #lb .gi img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .6s cubic-bezier(.2,.8,.2,1),filter .4s}
+  #lb .gi:hover img{transform:scale(1.06);filter:brightness(1.08)}
+  #lb .gi .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:10px;font-weight:700;letter-spacing:.16em;color:var(--gray-dim)}
+  #lb .gi.v::after{content:"";position:absolute;right:12px;bottom:12px;border:7px solid transparent;border-left:12px solid rgba(255,255,255,.92);border-right:0;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
+  #lb .gi.on{outline:2px solid var(--copper-hi);outline-offset:3px}
+  #lb .gi .mm{position:absolute;left:0;right:0;bottom:0;padding:22px 12px 10px;font-size:12px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.7));
+    opacity:0;transition:opacity .3s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #lb .gi:hover .mm{opacity:1}
+  @keyframes gIn{from{opacity:0;transform:translateY(26px)}}
+  #lb .gfoot{text-align:center;margin-top:64px}
+  #lb .gfoot button{position:static;font:inherit;font-size:10px;font-weight:700;letter-spacing:.24em;color:var(--white);background:#2c2f34;padding:20px 34px;transition:background .25s}
+  #lb .gfoot button:hover{background:#383b41}
+  #lb .cap .del{position:static;display:inline-flex;align-items:center;gap:6px;margin-left:16px;padding:5px 9px;vertical-align:middle;
+    font:inherit;font-size:10px;font-weight:700;letter-spacing:.16em;color:var(--gray-dim);border:1px solid rgba(255,255,255,.12);border-radius:2px;text-shadow:none}
+  #lb .cap .del svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+  #lb .cap .del:hover{color:#e0705a;border-color:rgba(224,112,90,.6)}
+  #lb .stage>*{grid-area:1/1}
+  #lb .vbox{position:relative;display:flex;max-width:100%;max-height:100%}
+  #lb .vbox video{max-width:100%;max-height:100%;display:block}
+  #lb .vbox .vfs{position:absolute;right:12px;top:12px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(10,12,14,.55);cursor:pointer;display:grid;place-items:center;opacity:.75;transition:opacity .2s,background .2s;z-index:2}
+  #lb .vbox .vfs:hover{opacity:1;background:rgba(200,120,58,.8)}
+  #lb .vbox .vfs svg{width:16px;height:16px;fill:none;stroke:#fff;stroke-width:1.6}
+  #lb .vbox .vfs .i{display:none}
+  #lb .vbox.max .vfs .o,#lb .vbox.fs .vfs .o{display:none}
+  #lb .vbox.max .vfs .i,#lb .vbox.fs .vfs .i{display:inline}
+  #lb>.vbox.max{position:fixed;inset:0;z-index:30;background:#000;max-width:none;max-height:none;align-items:center;justify-content:center}
+  #lb .vbox.max video,#lb .vbox.fs video{width:100%;height:100%;max-height:none;object-fit:contain}
+  #lb .vbox.fs{background:#000;align-items:center;justify-content:center}
+  /* 넘김 애니메이션 중에만 별도 레이어로 (항상 걸어 두면 확대했을 때 작은 크기로 그린 그림을 늘려서 흐려짐) */
+  #lb .stage>.fx{will-change:transform,opacity;backface-visibility:hidden}
+  #lb{overflow:hidden;perspective:1800px}
+  /* 확인 · 취소 창 (브라우저 기본 창 대신 사이트 안에서 띄움) */
+  #ask{position:fixed;inset:0;z-index:40;display:none;place-items:center;background:rgba(4,5,6,.6);backdrop-filter:blur(3px)}
+  #ask.show{display:grid;animation:askIn .2s ease}
+  #ask .card{width:min(380px,88vw);background:#1b1e22;border:1px solid rgba(255,255,255,.1);border-radius:6px;padding:28px 28px 22px;box-shadow:0 24px 60px rgba(0,0,0,.6);animation:askPop .25s cubic-bezier(.2,.9,.3,1.2)}
+  #ask .q{font-size:17px;font-weight:700;color:var(--white);margin:0}
+  #ask .d{font-size:13px;color:var(--gray);margin:8px 0 0;line-height:1.6;white-space:pre-line}
+  #ask .bt{display:flex;justify-content:flex-end;gap:10px;margin-top:24px}
+  #ask button{font:inherit;font-size:12px;font-weight:700;letter-spacing:.14em;padding:10px 18px;border-radius:3px;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:transparent;color:var(--white)}
+  #ask button:hover{background:rgba(255,255,255,.06)}
+  #ask button.yes{background:#c44d3f;border-color:#c44d3f}
+  #ask button.yes:hover{background:#d85a4b}
+  @keyframes askIn{from{opacity:0}}
+  @keyframes askPop{from{transform:scale(.92);opacity:0}}
+  #lb .stage{transform-style:preserve-3d}
+  #lb .stage img,#lb .stage video{max-width:88vw;max-height:84vh;display:block;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  #lb .stage p{color:var(--gray);font-size:14px}
+  #lb button{position:absolute;background:none;border:0;color:var(--gray);cursor:pointer;font-weight:300;transition:color .2s}
+  #lb button:hover{color:var(--white)}
+  #lb .x{top:18px;right:26px;font-size:34px}
+  #lb .nav{top:50%;transform:translateY(-50%);font-size:54px;padding:20px}
+  #lb .p{left:10px} #lb .n{right:10px}
+  #lb .head{position:absolute;top:30px;left:50%;transform:translateX(-50%);width:min(900px,76vw);text-align:center;
+    font-size:24px;letter-spacing:.06em;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+  #lb .head .loc{color:var(--copper-hi);font-weight:700}
+  #lb .head .dt{color:var(--sand);font-weight:300}
+  #lb .head .loc:not(:empty)+.dt:not(:empty)::before{content:"/";color:var(--gray-dim);margin:0 14px;font-weight:300}
+  #lb .stage,#lb .stage img,#lb .stage video{max-height:78vh}
+  #lb .memo{position:absolute;bottom:52px;left:50%;transform:translateX(-50%);width:min(860px,80vw);background:transparent;border:0;
+    border-bottom:1px solid rgba(255,255,255,.14);color:var(--white);font:inherit;font-size:16px;font-weight:300;text-align:center;padding:8px 4px;outline:none;transition:border-color .2s}
+  #lb .memo::placeholder{color:var(--gray-dim)}
+  #lb .memo:hover{border-color:rgba(255,255,255,.3)}
+  #lb .memo:focus{border-color:var(--copper-hi)}
+  #lb .memo.saved{border-color:var(--copper)}
+  #lb .cap{position:absolute;bottom:22px;left:0;right:0;text-align:center;font-size:12px;letter-spacing:.12em;color:var(--gray)}
+  /* 백업 · 불러오기 (지구본 화면 왼쪽 아래) */
+  #backup{position:fixed;left:48px;bottom:30px;z-index:5;display:flex;gap:18px;opacity:0;pointer-events:none;transition:opacity .6s}
+  body.ready.globe #backup{opacity:1;pointer-events:auto}
+  #backup button{background:none;border:0;padding:6px 0;cursor:pointer;font:inherit;font-size:10.5px;font-weight:700;letter-spacing:.18em;color:var(--gray);border-bottom:1px solid transparent;transition:color .25s,border-color .25s}
+  #backup button:hover{color:var(--copper-hi);border-bottom-color:var(--copper-hi)}
+  #backup button:disabled{opacity:.4;cursor:wait}
+/* 폰 화면 (카톡에서 열 때 등): 제목은 위, 검색은 아래, 최근 기록은 가로로 넘기는 띠, 패널은 아래에서 올라오는 시트 */
+@media (max-width:640px){
+  #intro h1{font-size:30px}
+  #intro p{font-size:17px}
+  #title{top:18px;left:18px;right:18px;max-width:none}
+  #crumbs{margin-bottom:8px}
+  #tName{font-size:28px}
+  body.globe #tName small{font-size:16px;margin-top:8px}
+  #tStat{font-size:16px;margin-top:10px}
+  #tDesc{font-size:12.5px}
+  #tLine{margin-top:12px}
+  #search, body.city #search{top:auto;bottom:14px;left:16px;right:16px;width:auto;transform:none}
+  #search .sbox{height:42px}
+  #search kbd{display:none}
+  #search{display:flex;flex-direction:column-reverse}   /* 아래에 붙은 검색창: 결과 목록은 위로 */
+  #sList{margin:0 0 8px;max-height:50vh;overflow-y:auto}
+  #ring, #hint, #legend, #attr{display:none}
+  #tools, body.city #tools{top:auto;bottom:66px;right:16px}
+  #recent{left:0;right:0;top:auto;bottom:70px;width:auto;text-align:left;transform:none}
+  #recent .rh{margin:0 16px 2px;padding-bottom:8px}
+  #recent ol{display:flex;gap:8px;max-height:none;overflow-y:hidden;overflow-x:auto;padding:4px 16px 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  #recent ol::-webkit-scrollbar{display:none}
+  #recent li{flex:none;width:150px;padding:9px 12px;background:rgba(20,22,26,.78);border:1px solid var(--line);border-radius:6px}
+  #recent li::after{display:none}
+  #recent .n{font-size:13.5px}
+  body.city #tLine, body.city #tStat, body.city #tDesc{display:none}   /* 아래 시트에 같은 내용이 있음 */
+  #panel{top:auto;left:8px;right:8px;bottom:8px;width:auto;height:min(52vh,520px);padding:26px 20px 28px;border-radius:12px;
+    transform:translateY(calc(100% + 30px))}
+  #panel h2{font-size:28px}
+  body.city #search{display:none}   /* 도시 화면에서는 아래 시트와 겹치지 않게 */
+  #title{-webkit-user-select:none;user-select:none}
+  #lb .gbtn{top:16px;left:14px;padding:7px 10px;font-size:9.5px}
+  #lb .head{top:60px;width:calc(100vw - 32px);font-size:15px;line-height:1.4;white-space:normal}
+  #lb .head .loc, #lb .head .dt{display:block}   /* 장소 / 날짜를 두 줄로 */
+  #lb .head .loc{white-space:normal;word-break:keep-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  #lb .head .dt{font-size:12.5px;margin-top:2px}
+  #lb .head .loc:not(:empty)+.dt:not(:empty)::before{content:none}
+  #lb .stage{max-width:96vw;max-height:70vh}
+  #lb .memo{width:calc(100vw - 32px)}
+}
+/* 보기 전용(공유용) 모드: 기록을 바꾸는 버튼을 숨긴다 */
+body.view #addBtn, body.view #backup, body.view .acts, body.view #lbDel { display:none !important; }
+body.view #lbMemo { pointer-events:none; }
+body.view #lbMemo[hidden] { display:none; }
+</style>
+</head>
+<body class="globe">
+<canvas id="space"></canvas>
+<svg id="map"></svg>
+<canvas id="globe"></canvas>
+<div id="vignette"></div>
+
+<div id="intro"><h1>KANG'S TRAVEL</h1><p>인생은 한번뿐이다</p></div>
+
+<div id="title" class="hud">
+  <div id="crumbs"></div>
+  <div id="tName"></div>
+  <div id="tLine"></div>
+  <div id="tStat"></div>
+  <div id="tDesc"></div>
+</div>
+
+<div id="recent" class="hud"></div>
+<div id="tools" class="hud">
+  <button id="addBtn" title="여행지 추가">기록하기 <span class="c">+</span></button>
+  <div id="legend"><span>다녀온 곳<em style="background:var(--copper)"></em></span><span>가고 싶은 곳<em style="background:var(--sand)"></em></span></div>
+</div>
+
+
+<div id="backup">
+  <button type="button" id="bkSave" title="기록·사진·영상을 파일 하나로 저장">백업 저장</button>
+  <button type="button" id="bkLoad" title="백업 파일에서 기록 불러오기">불러오기</button>
+  <button type="button" id="bkSync" title="기록·사진·썸네일을 여행기록 폴더(records.js)에 저장" hidden>폴더에 반영</button>
+  <button type="button" id="bkPub" title="폴더에 반영한 뒤 공유 사이트(GitHub)에 올리기" hidden>공유 사이트에 올리기</button>
+  <input type="file" id="bkIn" accept=".wlbk" hidden>
+</div>
+
+<div id="search" class="hud">
+  <label class="sbox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+    <input id="sInput" type="text" placeholder="검색 · 나라, 지역, 도시" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
+  <ul id="sList"></ul>
+</div>
+
+<div id="ring" class="hud">
+  <div style="position:relative;display:grid;place-items:center">
+    <svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="46"/><circle class="arc" cx="50" cy="50" r="46"/></svg>
+    <div class="pct" id="rPct"></div>
+  </div>
+  <div class="cap" id="rCap"></div>
+</div>
+
+<div id="hint" class="hud">휠로 확대 &nbsp;·&nbsp; 끌어서 이동 &nbsp;·&nbsp; ESC로 돌아가기</div>
+<div id="attr">Boundaries © <a href="https://www.geoboundaries.org" target="_blank">geoBoundaries</a> (CC BY)</div>
+<div id="toast"></div>
+<div id="tip"></div>
+<aside id="panel"></aside>
+
+<div id="modal"><form id="form" autocomplete="off">
+  <h3 id="fTitle"></h3>
+  <label>이름</label><input id="fName" required>
+  <div id="placeExtra">
+    <label>날짜</label><input id="fDate" placeholder="2025.05 또는 2027 봄">
+    <label>메모</label><textarea id="fNote"></textarea>
+  </div>
+  <label>상태</label>
+  <div class="seg">
+    <input type="radio" name="st" id="stV" value="visited" checked><label for="stV">다녀온 곳</label>
+    <input type="radio" name="st" id="stP" value="planned"><label for="stP">가고 싶은 곳</label>
+  </div>
+  <div class="btns"><button type="button" id="fCancel">취소</button><button type="submit">저장</button></div>
+</form></div>
+
+<div id="rec"><div class="card">
+  <header><h3 id="rTitle">여행 기록하기</h3><button class="x" id="rClose" title="닫기">×</button></header>
+  <div class="cols">
+    <section class="media">
+      <div class="drop" id="rDrop">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17l5-4.5 3.5 3 3-2.5L20 17"/></svg>
+        <b>사진·영상을 여기에 끌어다 놓으세요</b>
+        <span>파일 속 위치와 찍은 날짜를 읽어 장소·기간을 자동으로 채워요</span>
+        <div class="pick"><button type="button" class="b" id="rFiles">파일 선택</button><button type="button" class="b" id="rFolder">폴더 선택</button></div>
+      </div>
+      <input type="file" id="rInF" multiple accept="image/*,video/*,.heic,.heif,.mov" hidden>
+      <input type="file" id="rInD" webkitdirectory multiple hidden>
+      <div class="stat" id="rStat"></div>
+      <ul class="grid" id="rGrid"></ul>
+    </section>
+    <section class="fields">
+      <label class="newOnly">장소 찾기</label>
+      <div class="psearch newOnly"><input id="rQ" placeholder="예: 경복궁, 교토, 에펠탑"><button type="button" class="b" id="rQGo">찾기</button></div>
+      <ul class="qlist newOnly" id="rQList"></ul>
+      <div class="hier"><span id="rHier"></span><button type="button" class="b newOnly" id="rMap">지도에서 찍기</button></div>
+      <div class="row2 newOnly"><div><label>지역</label><input id="rRegion"></div><div><label>도시</label><input id="rCity"></div></div>
+      <label>여행지 이름</label><input id="rName">
+      <div class="row2"><div><label>시작</label><input type="date" id="rFrom"></div><div><label>끝</label><input type="date" id="rTo"></div></div>
+      <label>메모</label><textarea id="rNote"></textarea>
+      <label>상태</label>
+      <div class="seg">
+        <input type="radio" name="rst" id="rsV" value="visited" checked><label for="rsV">다녀온 곳</label>
+        <input type="radio" name="rst" id="rsP" value="planned"><label for="rsP">가고 싶은 곳</label>
+      </div>
+      <label class="chk newOnly" id="rSplitW"><input type="checkbox" id="rSplit"> 찍은 장소별로 나눠서 저장 (<b id="rSplitN"></b>곳)</label>
+      <ul class="clist" id="rClist"></ul>
+    </section>
+  </div>
+  <footer><span class="msg" id="rMsg"></span><button type="button" class="b" id="rCancel">취소</button><button type="button" class="b pri" id="rSave">저장</button></footer>
+</div></div>
+
+<div id="ask" role="dialog" aria-modal="true"><div class="card"><p class="q" id="askQ"></p><p class="d" id="askD"></p>
+  <div class="bt"><button id="askNo">취소</button><button id="askYes" class="yes">삭제</button></div></div></div>
+<div id="lb"><div class="head"><span class="loc" id="lbLoc"></span><span class="dt" id="lbDate"></span></div><button class="x" title="닫기">×</button><button class="nav p">‹</button><div class="stage"></div><button class="nav n">›</button><input class="memo" id="lbMemo" placeholder="이 사진에 메모 남기기 …" maxlength="300" autocomplete="off"><div class="cap"><span id="lbCapT"></span><button class="del" id="lbDel" title="이 사진 삭제"><svg viewBox="0 0 16 16"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg>삭제</button></div>
+  <button class="gbtn" id="lbGrid" title="전체 사진 목록"><svg viewBox="0 0 16 16"><rect x="1" y="1" width="6" height="6"/><rect x="9" y="1" width="6" height="6"/><rect x="1" y="9" width="6" height="6"/><rect x="9" y="9" width="6" height="6"/></svg>전체 사진</button>
+  <div class="gal" id="lbGal"><div class="gin">
+    <p class="sub" id="galSub"></p>
+    <h2><span class="u" id="galBack">전체 사진</span><small id="galCount"></small></h2>
+    <div class="gwrap" id="galWrap"></div>
+    <div class="gfoot"><button id="galMore">+ &nbsp;더 보기</button></div>
+  </div></div>
+</div>
+
+<script src="여행기록/records.js"></script>   <!-- 여행 기록 + 사진 경로 (없으면 빈 지도) -->
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<script>
+/* ---------------- 데이터 ---------------- */
+// 구조: 나라(id = ISO 숫자코드) → 지역 → 도시 → 여행지
+const EMPTY = { countries: [] };   // 처음 여는 브라우저는 빈 지도에서 시작
+const KEY = "wanderlines.v1";
+const store = (() => { try { localStorage.setItem("_t","1"); localStorage.removeItem("_t"); return localStorage; } catch { return null; } })();
+// 이 브라우저에 저장된 기록이 없으면 여행기록/records.js 의 기록으로 시작
+// 공유용 사이트(window.WL_VIEW)는 늘 records.js 내용만 보여 주고, 아무것도 저장하지 않는다
+const VIEW = !!window.WL_VIEW;
+if (VIEW) document.body.classList.add("view");
+let DB = (!VIEW && JSON.parse(store?.getItem(KEY) || "null")) || structuredClone(window.WL_SEED || EMPTY);
+const save = () => { if (!VIEW) store?.setItem(KEY, JSON.stringify(DB)); };
+// 예전 버그로 경로 칸(p)에 사진 지문이 들어간 기록을 바로잡는다
+DB.countries?.forEach(c => c.regions.forEach(r => r.cities.forEach(ci => ci.places.forEach(pl => (pl.media || []).forEach(m => {
+  if (m.p != null && typeof m.p !== "string") { delete m.p; delete m.t; } })))));
+
+const hasLL = p => p.lng != null && p.lat != null;
+
+// 하위 항목 기준 상태: 하나라도 다녀왔으면 visited, 계획만 있으면 planned
+function statusOf(n){
+  if (n.places) { if (!n.places.length) return n.status || "visited";
+    return n.places.some(p=>p.status==="visited") ? "visited" : "planned"; }
+  const kids = n.regions || n.cities || [];
+  if (!kids.length) return n.status || "visited";
+  return kids.map(statusOf).includes("visited") ? "visited" : "planned";
+}
+const placesOf = n => n.places || (n.cities || n.regions || []).flatMap(placesOf);
+
+/* ---------------- 지도 ---------------- */
+const svg = d3.select("#map");
+svg.append("defs").html(`
+  <linearGradient id="copper" x1="0" y1="0" x2=".35" y2="1">
+    <stop offset="0" stop-color="#e6a565"/><stop offset=".45" stop-color="#c47636"/><stop offset="1" stop-color="#8a4a22"/>
+  </linearGradient>
+  <!-- 행정구역용: 나라 전체에 걸친 하나의 구리빛 그라데이션 -->
+  <linearGradient id="copperFocus" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#e6a565"/><stop offset=".45" stop-color="#c47636"/><stop offset="1" stop-color="#8a4a22"/>
+  </linearGradient>
+  <clipPath id="landClip"><path id="landPath"/></clipPath>`);
+// copperFocus를 밝기·채도만 바꿔 복제 (filter: brightness/saturate 와 같은 계산)
+const CF_STOPS = [[0,"#e6a565"],[.45,"#c47636"],[1,"#8a4a22"]];
+const tone = (hex, br, sat=1) => { const c = d3.rgb(hex); let [r,g,b] = [c.r*br, c.g*br, c.b*br];
+  const L = .2126*r + .7152*g + .0722*b; [r,g,b] = [r,g,b].map(v => Math.max(0, Math.min(255, L + (v - L)*sat)));
+  return d3.rgb(r,g,b).formatHex(); };
+const CF_VARIANTS = { cfHover:[1.12], cfVisited:[1.32], cfPlanned:[1.12,.6], cfCur:[1.5], cfOut:[.55,.75], cfOutHover:[.65,.75] };
+const defs = svg.select("defs");
+Object.entries(CF_VARIANTS).forEach(([id,[br,sat]]) => defs.append("linearGradient").attr("id", id).attr("class","cf")
+  .attr("gradientUnits","userSpaceOnUse").html(CF_STOPS.map(([o,c]) => `<stop offset="${o}" stop-color="${tone(c,br,sat)}"/>`).join("")));
+const root = svg.append("g");
+const gBase = root.append("g"), gCountries = root.append("g"),
+      gAdmin = root.append("g").attr("id","admin"),
+      gShade = root.append("g").attr("id","shade").attr("clip-path","url(#landClip)"),
+      gBorders = root.append("g").attr("id","borders"),
+      gLabels = root.append("g"), gAdminLabels = root.append("g").attr("id","adminLabels"),
+      gMarkers = root.append("g");
+let W = innerWidth, H = innerHeight;
+const projection = d3.geoNaturalEarth1();
+const path = d3.geoPath(projection);
+let features = [], byId = new Map(), k = 1, topoData = null;
+
+// 최대 확대: 화면 폭이 약 6km 정도까지만 (그보다 들어가면 보여줄 것이 없다)
+const MAX_K = 6000;
+// 나라 화면에서 사용자가 크게 줌아웃하면 평면 세계지도 대신 지구본으로 돌아간다
+let countryFitK = 0;
+const zoom = d3.zoom().scaleExtent([1, MAX_K]).on("zoom", e => {
+  k = e.transform.k; root.attr("transform", e.transform); sizeMarks(); scheduleTiles();
+  root.selectAll("g.spin > g").attr("transform", `scale(${1/k})`);
+  svg.classed("deep", k > 2.5);
+  if (e.sourceEvent && view.country && k < Math.max(1.05, countryFitK * .45)) { countryFitK = 0; go({}); }
+}).on("end", () => updateTiles());
+svg.call(zoom).on("dblclick.zoom", null);
+
+/* 부드러운 휠 확대·축소 (텐션): 휠 한 번에 목표 배율만 바꾸고,
+   실제 배율은 매 프레임 목표 쪽으로 일정 비율씩 다가가며 감속한다. 마우스 아래 지점은 고정 */
+const WHEEL_EASE = .16;
+let wheelGoal = null, wheelAt = null, wheelRAF = 0;
+
+/* 움직이는 동안은 이미 그려진 지도를 GPU 레이어로 통째로 옮기고(빠름),
+   멈추면 한 번만 진짜 변환을 적용해 선명하게 다시 그린다.
+   줌아웃·이동으로 빈 가장자리가 드러날 만큼 벗어나면 중간에 한 번 다시 그린다 */
+let live = null, liveT = null;
+const curT = () => live ? liveT : d3.zoomTransform(svg.node());
+function setLive(t){
+  const node = svg.node();
+  if (!live) { live = { t0: d3.zoomTransform(node) }; node.style.transformOrigin = "0 0"; node.style.willChange = "transform"; }
+  liveT = t;
+  const s = t.k / live.t0.k, dx = t.x - s*live.t0.x, dy = t.y - s*live.t0.y;
+  if (s < .8 || s > 2.5 || Math.abs(dx) > W*.3 || Math.abs(dy) > H*.3) { commitLive(); live = null; return setLive(t); }
+  node.style.transform = `matrix(${s},0,0,${s},${dx},${dy})`;   // 글자·핀 크기는 멈춘 뒤 한 번에 맞춘다
+}
+function commitLive(){
+  if (!live) return;
+  const node = svg.node(), t = liveT; live = null;
+  node.style.transform = ""; node.style.willChange = "";
+  svg.call(zoom.transform, t);
+}
+svg.on("wheel.zoom", null).on("wheel.smooth", e => {
+  e.preventDefault();
+  stopInertia(); svg.interrupt();
+  const cur = curT();
+  const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode ? 500 : 1) * (e.ctrlKey ? 5 : 1);
+  wheelGoal = clamp((wheelGoal ?? cur.k) * Math.pow(2, -dy * .0022), 1, MAX_K);
+  wheelAt = [e.clientX, e.clientY];   // 지도는 화면 전체에 고정돼 있어 화면 좌표 = 지도 좌표
+  // 나라 화면에서 크게 줌아웃하면 지구본으로
+  if (view.country && wheelGoal < Math.max(1.05, countryFitK * .45)) {
+    wheelGoal = null; cancelAnimationFrame(wheelRAF); wheelRAF = 0; commitLive(); countryFitK = 0; return go({});
+  }
+  if (!wheelRAF) wheelRAF = requestAnimationFrame(wheelStep);
+}, { passive: false });
+function wheelStep(){
+  wheelRAF = 0;
+  if (wheelGoal == null) return;
+  const cur = curT(), [px, py] = wheelAt;
+  const ratio = wheelGoal / cur.k, done = Math.abs(Math.log(ratio)) < .003;
+  const nk = done ? wheelGoal : cur.k * Math.pow(ratio, WHEEL_EASE);
+  const wx = (px - cur.x) / cur.k, wy = (py - cur.y) / cur.k;
+  setLive(d3.zoomIdentity.translate(px - wx*nk, py - wy*nk).scale(nk));
+  if (done) { wheelGoal = null; commitLive(); } else wheelRAF = requestAnimationFrame(wheelStep);
+}
+
+/* 드래그 관성: 손을 놓아도 마지막 속도로 조금 더 미끄러지다 멈춘다 */
+let vel = [0, 0], lastPos = null, lastTime = 0, inertiaRAF = 0;
+function stopInertia(){ cancelAnimationFrame(inertiaRAF); inertiaRAF = 0; commitLive(); }
+zoom.on("start.inertia", e => {
+  if (!e.sourceEvent) return;
+  cancelAnimationFrame(wheelRAF); wheelRAF = 0; wheelGoal = null; stopInertia(); vel = [0, 0]; lastPos = [e.transform.x, e.transform.y]; lastTime = performance.now();
+}).on("zoom.inertia", e => {
+  if (!e.sourceEvent || !lastPos) return;
+  const n = performance.now(), dt = Math.max(1, n - lastTime);
+  const v = [(e.transform.x - lastPos[0]) / dt, (e.transform.y - lastPos[1]) / dt];
+  vel = [vel[0]*.25 + v[0]*.75, vel[1]*.25 + v[1]*.75];
+  lastPos = [e.transform.x, e.transform.y]; lastTime = n;
+}).on("end.inertia", e => {
+  if (!e.sourceEvent || !lastPos) return;
+  lastPos = null;
+  if (performance.now() - lastTime > 90 || Math.hypot(...vel) < .12) return;
+  let [vx, vy] = vel, prev = performance.now();
+  const step = () => {
+    const n = performance.now(), dt = Math.min(40, n - prev); prev = n;
+    const f = Math.pow(.93, dt / 16.7); vx *= f; vy *= f;
+    const t = curT();
+    setLive(d3.zoomIdentity.translate(t.x + vx*dt, t.y + vy*dt).scale(t.k));
+    if (Math.hypot(vx, vy) > .015) inertiaRAF = requestAnimationFrame(step); else { inertiaRAF = 0; commitLive(); }
+  };
+  inertiaRAF = requestAnimationFrame(step);
+});
+
+/* ---------------- 타일: 지형 음영 + 상세 지도 ----------------
+   웹 메르카토르 타일을 Natural Earth 투영 위에 한 장씩 아핀 변환으로 붙인다. */
+const LAYERS = [];   // 지형 음영(산맥 질감)은 쓰지 않는다
+const lng2x = (lng,z) => (lng+180)/360 * 2**z;
+const lat2y = (lat,z) => { const r = lat*Math.PI/180; return (1 - Math.log(Math.tan(r) + 1/Math.cos(r))/Math.PI)/2 * 2**z; };
+const x2lng = (x,z) => x/2**z*360 - 180;
+const y2lat = (y,z) => { const n = Math.PI - 2*Math.PI*y/2**z; return 180/Math.PI*Math.atan(Math.sinh(n)); };
+let tileTimer;
+function scheduleTiles(){ clearTimeout(tileTimer); tileTimer = setTimeout(updateTiles, 160); }
+function updateTiles(){
+  const t = d3.zoomTransform(svg.node());
+  const c = projection.invert(t.invert([W/2, H/2]));
+  if (!c) return;
+  const a = projection(c), b = projection([c[0]+0.01, c[1]]);
+  const pxPerDeg = Math.hypot(b[0]-a[0], b[1]-a[1]) / 0.01 * t.k;
+  const baseZ = Math.round(Math.log2(pxPerDeg * 360 / 256));
+  const pts = [];
+  for (let i=0;i<=4;i++) for (let j=0;j<=4;j++) { const p = projection.invert(t.invert([W*i/4, H*j/4])); if (p) pts.push(p); }
+  const [lo0, lo1] = d3.extent(pts, p=>p[0]), [la0, la1] = d3.extent(pts, p=>p[1]);
+  LAYERS.forEach(L => {
+    // 지형 음영은 나라 단계에서만 (지역·도시는 구역 구분만 깔끔하게)
+    const show = baseZ >= L.minZ && !view.region;
+    let z = Math.min(L.maxZ, baseZ + L.zOff);
+    L.g.transition().duration(600).style("opacity", show ? (L.id==="shade" ? .9 : 1) : 0);
+    if (!show) { L.g.selectAll("image").remove(); return; }
+    const range = z => [Math.floor(lng2x(lo0,z)), Math.floor(lng2x(lo1,z)),
+                        Math.floor(lat2y(Math.min(85,la1),z)), Math.floor(lat2y(Math.max(-85,la0),z))];
+    // 화면을 덮는 타일이 너무 많으면 한 단계 낮은 해상도로
+    let [x0, x1, y0, y1] = range(z);
+    while ((x1-x0+1)*(y1-y0+1) > 140 && z > 1) { z--; [x0, x1, y0, y1] = range(z); }
+    const tiles = [];
+    for (let x=x0;x<=x1;x++) for (let y=y0;y<=y1;y++) if (y>=0 && y<2**z) tiles.push({z,x,y,key:`${z}/${x}/${y}`});
+    if (tiles.length > 160) { L.g.selectAll("image").remove(); return; }
+    L.g.selectAll("image").filter(d => d.z !== z).transition().delay(700).duration(300).style("opacity",0).remove();
+    L.g.selectAll("image.z"+z).data(tiles, d=>d.key).join(enter => enter.append("image").attr("class","z"+z)
+      .attr("href", d => L.url(d.z, ((d.x % 2**d.z) + 2**d.z) % 2**d.z, d.y))
+      .attr("width", 1.004).attr("height", 1.004).attr("preserveAspectRatio","none")
+      .attr("transform", d => {
+        const nw = projection([x2lng(d.x,z), y2lat(d.y,z)]), ne = projection([x2lng(d.x+1,z), y2lat(d.y,z)]),
+              sw = projection([x2lng(d.x,z), y2lat(d.y+1,z)]);
+        return `matrix(${ne[0]-nw[0]},${ne[1]-nw[1]},${sw[0]-nw[0]},${sw[1]-nw[1]},${nw[0]},${nw[1]})`;
+      })
+      .style("opacity",0).on("load", function(){ d3.select(this).transition().duration(400).style("opacity",1); }));
+  });
+  document.getElementById("attr").classList.toggle("show", baseZ >= 3);
+}
+
+/* ---------------- 행정구역 (geoBoundaries) ----------------
+   나라 단계: 1단계 구역(도·도도부현·주) / 지역·도시 단계: 2단계 구역(시·군·구) */
+const ISO3 = Object.fromEntries(("004AFG,008ALB,010ATA,012DZA,016ASM,020AND,024AGO,028ATG,031AZE,032ARG,036AUS,040AUT,044BHS,048BHR,050BGD,051ARM,052BRB,056BEL,060BMU,064BTN,068BOL,070BIH,072BWA,076BRA,084BLZ,090SLB,092VGB,096BRN,100BGR,104MMR,108BDI,112BLR,116KHM,120CMR,124CAN,132CPV,136CYM,140CAF,144LKA,148TCD,152CHL,156CHN,158TWN,170COL,174COM,175MYT,178COG,180COD,184COK,188CRI,191HRV,192CUB,196CYP,203CZE,204BEN,208DNK,212DMA,214DOM,218ECU,222SLV,226GNQ,231ETH,232ERI,233EST,234FRO,238FLK,242FJI,246FIN,248ALA,250FRA,254GUF,258PYF,260ATF,262DJI,266GAB,268GEO,270GMB,275PSE,276DEU,288GHA,296KIR,300GRC,304GRL,308GRD,316GUM,320GTM,324GIN,328GUY,332HTI,336VAT,340HND,344HKG,348HUN,352ISL,356IND,360IDN,364IRN,368IRQ,372IRL,376ISR,380ITA,384CIV,388JAM,392JPN,398KAZ,400JOR,404KEN,408PRK,410KOR,414KWT,417KGZ,418LAO,422LBN,426LSO,428LVA,430LBR,434LBY,438LIE,440LTU,442LUX,446MAC,450MDG,454MWI,458MYS,462MDV,466MLI,470MLT,478MRT,480MUS,484MEX,492MCO,496MNG,498MDA,499MNE,500MSR,504MAR,508MOZ,512OMN,516NAM,520NRU,524NPL,528NLD,531CUW,533ABW,534SXM,540NCL,548VUT,554NZL,558NIC,562NER,566NGA,570NIU,578NOR,580MNP,583FSM,584MHL,585PLW,586PAK,591PAN,598PNG,600PRY,604PER,608PHL,616POL,620PRT,624GNB,626TLS,630PRI,634QAT,642ROU,643RUS,646RWA,659KNA,662LCA,670VCT,674SMR,678STP,682SAU,686SEN,688SRB,690SYC,694SLE,702SGP,703SVK,704VNM,705SVN,706SOM,710ZAF,716ZWE,724ESP,728SSD,729SDN,732ESH,740SUR,748SWZ,752SWE,756CHE,760SYR,762TJK,764THA,768TGO,776TON,780TTO,784ARE,788TUN,792TUR,795TKM,798TUV,800UGA,804UKR,807MKD,818EGY,826GBR,834TZA,840USA,854BFA,858URY,860UZB,862VEN,882WSM,887YEM,894ZMB")
+  .split(",").map(s => [s.slice(0,3), s.slice(3)]));
+const adminCache = new Map();
+const rawCache = new Map();
+function loadAdminRaw(iso, lvl){
+  const key = iso + lvl;
+  if (!rawCache.has(key)) rawCache.set(key,
+    fetch(`https://www.geoboundaries.org/api/current/gbOpen/${iso}/${lvl}/`).then(r => r.json())
+      .then(m => fetch(m.simplifiedGeometryGeoJSON)).then(r => r.json())
+      .then(g => g.features.filter(f => f.geometry).map(f => { rewind(f); f._c = d3.geoCentroid(f); return f; }))
+      .catch(() => null));
+  return rawCache.get(key);
+}
+function loadAdmin(iso, lvl){
+  const key = iso + lvl;
+  if (!adminCache.has(key)) adminCache.set(key, loadAdminRaw(iso, lvl).then(fs => fs && koAdmin(iso, lvl, fs)));
+  return adminCache.get(key);
+}
+// GeoJSON 표준(반시계)과 d3(시계) 방향이 달라, 지구 전체를 덮는 폴리곤이 되면 뒤집는다
+function rewind(f){
+  const fix = poly => { if (d3.geoArea({type:"Polygon", coordinates:poly}) > 2*Math.PI) poly.forEach(r => r.reverse()); };
+  const g = f.geometry;
+  if (g.type === "Polygon") fix(g.coordinates); else if (g.type === "MultiPolygon") g.coordinates.forEach(fix);
+}
+const largestPart = f => f.geometry.type === "MultiPolygon"
+  ? f.geometry.coordinates.map(c => ({type:"Polygon", coordinates:c})).sort((a,b)=>d3.geoArea(b)-d3.geoArea(a))[0] : f;
+const prettyName = s => s.replace(/-(si|gun|gu|do|ken|to|fu)$/i, m => m.toLowerCase()).replace(/\s*[([].*?[)\]]/g, "");
+
+/* ---------------- 마우스 오버용 한글 지역명 ----------------
+   대한민국 시·도: 사전 / 시·군·구: 통계청 행정구역 경계(한글 이름)와 맞춤
+   일본 도도부현: 사전 / 시정촌: 일본어 발음을 한글로 옮김 (외래어 표기법)
+   그 밖의 나라: 원래 이름 */
+const norm = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "");
+const KR1 = { seoul:"서울특별시", busan:"부산광역시", daegu:"대구광역시", incheon:"인천광역시", gwangju:"광주광역시",
+  daejeon:"대전광역시", ulsan:"울산광역시", sejong:"세종특별자치시", gyeonggi:"경기도", gangwon:"강원도",
+  northchungcheong:"충청북도", southchungcheong:"충청남도", northjeolla:"전라북도", southjeolla:"전라남도",
+  northgyeongsang:"경상북도", southgyeongsang:"경상남도", jeju:"제주특별자치도",
+  chungcheongbuk:"충청북도", chungcheongnam:"충청남도", jeollabuk:"전라북도", jeollanam:"전라남도",
+  gyeongsangbuk:"경상북도", gyeongsangnam:"경상남도" };
+const JP1 = { hokkaido:"홋카이도", aomori:"아오모리현", iwate:"이와테현", miyagi:"미야기현", akita:"아키타현", yamagata:"야마가타현",
+  fukushima:"후쿠시마현", ibaraki:"이바라키현", tochigi:"도치기현", gunma:"군마현", saitama:"사이타마현", chiba:"지바현",
+  tokyo:"도쿄도", kanagawa:"가나가와현", niigata:"니가타현", toyama:"도야마현", ishikawa:"이시카와현", fukui:"후쿠이현",
+  yamanashi:"야마나시현", nagano:"나가노현", gifu:"기후현", shizuoka:"시즈오카현", aichi:"아이치현", mie:"미에현",
+  shiga:"시가현", kyoto:"교토부", osaka:"오사카부", hyogo:"효고현", nara:"나라현", wakayama:"와카야마현",
+  tottori:"돗토리현", shimane:"시마네현", okayama:"오카야마현", hiroshima:"히로시마현", yamaguchi:"야마구치현",
+  tokushima:"도쿠시마현", kagawa:"가가와현", ehime:"에히메현", kochi:"고치현", fukuoka:"후쿠오카현", saga:"사가현",
+  nagasaki:"나가사키현", kumamoto:"구마모토현", oita:"오이타현", miyazaki:"미야자키현", kagoshima:"가고시마현", okinawa:"오키나와현" };
+const dictHit = (dict, name) => {
+  const k = norm(name).replace(/(prefecture|metropolis|metropolitancity|specialcity|specialselfgoverning(city|province)|province|ken|to|fu|do)$/, "");
+  return dict[k] || dict[norm(name)] || Object.keys(dict).filter(x => norm(name).startsWith(x)).sort((a,b)=>b.length-a.length).map(x => dict[x])[0];
+};
+// 일본어 로마자 → 한글 (어두의 カ·タ행은 예사소리, 그 밖은 거센소리 / 장음은 적지 않음 / ン은 ㄴ, ッ은 ㅅ 받침)
+const CHO = { k:[0,15], g:[0,0], s:[9,9], sh:[9,9], z:[12,12], j:[12,12], t:[3,16], ch:[12,14], ts:[10,10], d:[3,3],
+  n:[2,2], h:[18,18], f:[18,18], b:[7,7], p:[17,17], m:[6,6], r:[5,5], y:[11,11], w:[11,11], "":[11,11] };
+const ONSETS = ["ts","sh","ch","ky","gy","ny","hy","by","py","my","ry","j","k","g","s","z","t","d","n","h","f","b","p","m","r","y","w"];
+const hangul = (c, v, t=0) => String.fromCharCode(0xAC00 + (c*21 + v)*28 + t);
+function jaToKo(word){
+  const w = word.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "")
+    .replace(/ou/g, "o").replace(/uu/g, "u").replace(/oo/g, "o");
+  const out = []; let i = 0;
+  const addFinal = t => { if (!out.length) return; const code = out[out.length-1].charCodeAt(0) - 0xAC00; if (code % 28) return; out[out.length-1] = String.fromCharCode(0xAC00 + code + t); };
+  while (i < w.length) {
+    const ch = w[i], nx = w[i+1];
+    if (ch === "n" && (nx == null || !"aiueoy".includes(nx))) { addFinal(4); i++; continue; }
+    if (nx === ch && "kstpgbdhmrjfcz".includes(ch) || w.startsWith("tch", i)) { addFinal(19); i++; continue; }
+    const on = ONSETS.find(o => w.startsWith(o, i) && "aiueo".includes(w[i + o.length])) ?? "";
+    const vi = i + on.length, v = w[vi];
+    if (!"aiueo".includes(v)) { i++; continue; }
+    let base = on, glide = false;
+    if (on.length === 2 && on[1] === "y") { base = on[0]; glide = true; }
+    if (on === "y" || on === "sh") glide = true;
+    let jung = glide ? { a:2, i:20, u:17, e:7, o:12 }[v] : { a:0, i:20, u:13, e:5, o:8 }[v];
+    if (!glide && v === "u" && ["s","z","ts"].includes(base)) jung = 18;
+    if (on === "w") jung = v === "a" ? 9 : 8;
+    out.push(hangul((CHO[base] || CHO[""])[out.length ? 1 : 0], jung)); i = vi + 1;
+  }
+  return out.join("");
+}
+let kostat = null;
+const loadKostat = () => kostat ??= fetch("https://raw.githubusercontent.com/southkorea/southkorea-maps/master/kostat/2013/json/skorea_municipalities_geo_simple.json")
+  .then(r => r.json()).then(g => g.features.map(f => { rewind(f); return f; })).catch(() => null);
+async function koAdmin(iso, lvl, feats){
+  try {
+    if (iso === "KOR" && lvl === "ADM2") {
+      const ks = await loadKostat();
+      if (ks) feats.forEach(f => {
+        const en = norm(f.properties.shapeName);
+        const hit = ks.find(k => norm(k.properties.name_eng) === en) || ks.find(k => d3.geoContains(k, f._c))
+          || d3.least(ks, k => d3.geoDistance(d3.geoCentroid(k), f._c));
+        if (!hit) return;
+        const m = hit.properties.name.match(/^(.+?시)(.+구)$/);   // 포항시북구 → 포항시 북구, 창원시(전체) → 창원시
+        f._ko = m ? (/-si$/i.test(f.properties.shapeName || "") ? m[1] : `${m[1]} ${m[2]}`) : hit.properties.name;
+      });
+    }
+    feats.forEach(f => {
+      const n = f.properties.shapeName || "";
+      if (f._ko || !n) return;
+      if (iso === "KOR" && lvl === "ADM1") f._ko = dictHit(KR1, n);
+      else if (iso === "JPN" && lvl === "ADM1") f._ko = dictHit(JP1, n);
+      else if (iso === "JPN") f._ko = n.split(/[\s-]+/).map(jaToKo).join(" ");
+    });
+  } catch {}
+  wikiKo(iso, lvl, feats.filter(f => !f._ko && f.properties.shapeName));   // 나머지 나라: 기다리지 않고 뒤에서 채운다
+  return feats;
+}
+/* 그 밖의 나라는 위키데이터에서 한글 이름을 찾는다.
+   시·도 단위는 ISO 지역 코드(FR-IDF 등)로, 그 아래는 그 나라 안의 같은 영어 이름으로 맞춘다.
+   한 번 찾은 이름은 브라우저에 저장해 두고 다시 묻지 않는다 */
+const WIKI_KEY = "wanderlines.ko2.";
+const wikiQuery = async sparql => {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 25000);
+  try {
+    const r = await fetch("https://query.wikidata.org/sparql", { method:"POST", signal: ac.signal,
+      headers:{ "Content-Type":"application/x-www-form-urlencoded", "Accept":"application/sparql-results+json" },
+      body: "query=" + encodeURIComponent(sparql) });
+    return r.ok ? (await r.json()).results.bindings : null;
+  } catch { return null; } finally { clearTimeout(t); }
+};
+async function wikiKo(iso, lvl, feats){
+  if (!feats.length) return;
+  const key = WIKI_KEY + iso + lvl, clean = n => normA(n.replace(/\s*[([].*?[)\]]/g, ""));
+  let map = null;
+  try { map = JSON.parse(store?.getItem(key) || "null"); } catch {}
+  if (!map) {
+    // 그 나라의 시·도(ISO 지역 코드가 있는 곳). ADM2는 그 바로 아래 행정구역 (인구 기록이 있는 곳만: 호수·문화 같은 것은 제외)
+    const top = `?c wdt:P298 "${iso}" ; wdt:P297 ?a2 . ?p wdt:P300 ?code . FILTER(STRSTARTS(?code, CONCAT(?a2, "-")))`;
+    const sparql = lvl === "ADM1"
+      ? `SELECT ?code ?name ?ko WHERE { ${top} ?p rdfs:label ?ko . FILTER(LANG(?ko) = "ko") OPTIONAL { ?p rdfs:label ?name . FILTER(LANG(?name) != "ko") } }`
+      : `SELECT ?name ?ko WHERE { ${top} ?item wdt:P131 ?p ; wdt:P1082 [] ; rdfs:label ?ko ; rdfs:label ?name .
+           FILTER(LANG(?ko) = "ko") FILTER(LANG(?name) != "ko") }`;
+    const rows = await wikiQuery(sparql); if (!rows) return;
+    map = {};
+    rows.forEach(b => {
+      if (b.code && !map["#" + b.code.value]) map["#" + b.code.value] = b.ko.value;
+      const n = b.name && clean(b.name.value); if (n && !map[n]) map[n] = b.ko.value;
+    });
+    store?.setItem(key, JSON.stringify(map));
+  }
+  feats.forEach(f => {
+    const ko = map["#" + f.properties.shapeISO] || map[clean(f.properties.shapeName)];
+    if (ko && !f._ko) f._ko = ko;
+  });
+}
+/* 위키데이터에도 한글 이름이 없으면, 처음 마우스를 올렸을 때 기계 번역(MyMemory)으로 한글 이름을 만든다.
+   번역 결과가 한글이 아니면(엉뚱한 결과) 버리고 원래 이름을 둔다. 결과는 브라우저에 저장 */
+const MT_KEY = "wanderlines.mt";
+const mtCache = (() => { try { return JSON.parse(store?.getItem(MT_KEY) || "{}"); } catch { return {}; } })();
+const mtPending = new Map();
+function translateKo(f){
+  const name = prettyName(f.properties.shapeName || "");
+  if (!name || f._ko) return Promise.resolve();
+  if (name in mtCache) { if (mtCache[name]) f._ko = mtCache[name]; return Promise.resolve(); }
+  if (!mtPending.has(name)) mtPending.set(name,
+    fetch("https://api.mymemory.translated.net/get?langpair=en|ko&q=" + encodeURIComponent(name)).then(r => r.json())
+      .then(j => { const t = (j.responseData?.translatedText || "").trim();
+        mtCache[name] = /^[가-힣][가-힣\s·\-]*$/.test(t) ? t : ""; store?.setItem(MT_KEY, JSON.stringify(mtCache)); })
+      .catch(() => {}));
+  return mtPending.get(name).then(() => { if (mtCache[name]) f._ko = mtCache[name]; });
+}
+// 이름 비교용: 대소문자·악센트·'Province of' 같은 군더더기 무시
+const normA = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/\b(province|provincia|departement|department|region|district|county|municipality|of|de|del|la|le)\b/g, "").replace(/[^a-z0-9]/g, "");
+let admHover = null;
+const koName = f => f._ko || prettyName(f.properties.shapeName || "");
+
+let adminToken = 0, adminArea = { l1: 0, l2: 0 };
+function clearAdmin(){
+  gAdmin.selectAll("*").remove(); gAdminLabels.selectAll("*").remove();
+  gCountries.selectAll("path").classed("covered", false);
+}
+async function updateAdmin(animate = false){
+  const tok = ++adminToken, {country, region, city} = view;
+  const iso = country && ISO3[country.id];
+  if (!iso) return clearAdmin();
+  const adm1 = await loadAdmin(iso, "ADM1");
+  if (tok !== adminToken) return;
+  if (!adm1) return clearAdmin();
+  // 계층 표시: 선택한 지역(현) 안쪽만 시·군·구로 쪼개고, 바깥은 현 단위 경계만
+  let feats = adm1, focus = null, pts = country.regions, curF = null, parent = null;
+  adm1.forEach(f => f._lvl = 1);
+  if (region) {
+    const adm2 = await loadAdmin(iso, "ADM2");
+    if (tok !== adminToken) return;
+    if (adm2) {
+      pts = region.cities;
+      parent = adm1.find(f => d3.geoContains(f, [region.lng, region.lat]));
+      focus = new Set(parent ? adm2.filter(f => d3.geoContains(parent, f._c)) : []);
+      // 상위 구역을 못 찾으면 도시가 속한 구역만이라도
+      region.cities.forEach(c => { const f = adm2.find(f => d3.geoContains(f, [c.lng, c.lat])); if (f) focus.add(f); });
+      focus.forEach(f => f._lvl = 2);
+      if (city) curF = adm2.find(f => d3.geoContains(f, [city.lng, city.lat]));
+      feats = [...adm1.filter(f => f !== parent), ...focus];
+    }
+  }
+  // 현 단위 구역은 나라의 지역 기록으로, 시 단위 구역은 지역의 도시 기록으로 상태를 정한다
+  const stOf = f => { const list = f._lvl === 1 ? country.regions : pts;
+    const inside = list.filter(p => p.lng != null && d3.geoContains(f, [p.lng, p.lat]));
+    return !inside.length ? "" : inside.some(p => statusOf(p) === "visited") ? "visited" : "planned"; };
+  // 확대 정도에 따라 세부 경계를 숨기기 위한 기준 넓이
+  const areaOf = fs => d3.sum(fs, f => path.area(f));
+  adminArea = { l1: areaOf(adm1), l2: focus ? areaOf([...focus]) : 0 };
+  const all = d3.merge(feats.map(f => f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates));
+  const b = path.bounds({type:"MultiPolygon", coordinates: all});
+  d3.selectAll("#copperFocus, linearGradient.cf").attr("x1", b[0][0]).attr("y1", b[0][1]).attr("x2", b[0][0] + (b[1][0]-b[0][0])*.35).attr("y2", b[1][1]);
+
+  const base = statusOf(country) === "planned" ? " pc" : "";
+  gAdmin.selectAll("path").data(feats, d => d.properties.shapeID).join("path").attr("d", path)
+    .attr("class", d => `adm l${d._lvl} ${stOf(d)}${base}${focus && !focus.has(d) ? " out" : ""}${d === curF ? " cur" : ""}`)
+    .on("mousemove", (e,d) => { tip(e, koName(d)); admHover = d;
+      if (!d._ko) translateKo(d).then(() => { if (admHover === d && d._ko) tipEl.textContent = d._ko; }); })
+    .on("mouseleave", () => { admHover = null; tip(); })
+    .on("click", (e,d) => { if (adding) return;
+      if (d._lvl === 1) { // 현 단위: 그 안의 지역 기록으로 이동
+        const hit = country.regions.find(p => p.lng != null && d3.geoContains(d, [p.lng, p.lat])); if (!hit || hit === region) return;
+        e.stopPropagation(); return go({country, region:hit}); }
+      const hit = pts.find(p => p.lng != null && d3.geoContains(d, [p.lng, p.lat])); if (!hit) return;
+      e.stopPropagation(); go({country, region, city:hit}); });
+  const labeled = feats.filter(f => !focus || focus.has(f)).map(f => {
+    const part = largestPart(f), [x,y] = path.centroid(part);
+    return { f, x, y, area: path.area(part), text: prettyName(f.properties.shapeName || "") };
+  });
+  gAdminLabels.selectAll("text").data(labeled, d => d.f.properties.shapeID).join("text")
+    .attr("class", d => "adm-label " + stOf(d.f) + (d.f === curF ? " cur" : ""))
+    .attr("x", d => d.x).attr("y", d => d.y).attr("dy", ".35em").text(d => d.text);
+  gCountries.selectAll("path").classed("covered", d => String(+d.id).padStart(3,"0") === country.id);
+  sizeMarks();
+
+  // 구역 경계가 준비되면 카메라를 구역에 맞춰 다시 잡는다
+  if (animate && region) {
+    const boundsOf = fs => { const p = d3.merge(fs.map(f => f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates));
+      return path.bounds({type:"MultiPolygon", coordinates:p}); };
+    if (city && curF) {
+      const b1 = boundsOf([curF]), b2 = boxAround([city, ...city.places.filter(hasLL)], .01);
+      zoomToBounds([[Math.min(b1[0][0],b2[0][0]), Math.min(b1[0][1],b2[0][1])], [Math.max(b1[1][0],b2[1][0]), Math.max(b1[1][1],b2[1][1])]], .55);
+    } else if (!city && focus?.size) zoomToBounds(boundsOf([...focus]), .8);
+  }
+}
+
+let view = { country:null, region:null, city:null };
+
+fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json").then(r=>r.json()).then(topo => {
+  topoData = topo;
+  features = topojson.feature(topo, topo.objects.countries).features;
+  features.forEach(f => byId.set(String(+f.id).padStart(3,"0"), f));
+  layout(); initGlobe(); render();
+  // 인트로: 국경선이 그려지고, 땅이 차오른다
+  gCountries.selectAll("path").style("opacity", 0).transition().delay(()=>300+Math.random()*900).duration(1200).style("opacity", null);
+  const mesh = gBorders.select(".mesh").node(), len = mesh.getTotalLength();
+  d3.select(mesh).attr("stroke-dasharray", `${len} ${len}`).attr("stroke-dashoffset", len)
+    .transition().duration(2600).ease(d3.easeCubicInOut).attr("stroke-dashoffset", 0)
+    .on("end", function(){ d3.select(this).attr("stroke-dasharray", null).attr("stroke-dashoffset", null); });
+  gLabels.style("opacity",0).transition().delay(2200).duration(1200).style("opacity",1);
+  setTimeout(()=>document.body.classList.add("ready"), 1900);
+});
+
+/* 국경·해안선. 지금 보고 있는 나라에 닿는 선은 빼고 그린다:
+   그 나라는 상세 행정구역이 경계를 그리는데, 세계지도용 거친 선이 겹치면 어긋나 보인다 */
+let meshFor = null;
+function drawMesh(){
+  const focus = view.country ? view.country.id : "";
+  if (meshFor === focus) return; meshFor = focus;
+  const off = g => focus && pad3(g.id) === focus;
+  gBorders.selectAll(".mesh").data([0]).join("path").attr("class","mesh")
+    .attr("d", path(topojson.mesh(topoData, topoData.objects.countries, (a,b) => !off(a) && !off(b))) || "");
+}
+function layout(){
+  W = innerWidth; H = innerHeight;
+  projection.fitExtent([[40, 70], [W-40, H-90]], {type:"Sphere"});
+  gBase.selectAll("*").remove();
+  gBase.append("path").datum({type:"Sphere"}).attr("class","sphere").attr("d", path);
+  gCountries.selectAll("path").data(features, d=>d.id).join("path").attr("class","country").attr("d", path)
+    .on("mousemove", (e,d)=>tip(e, labelOf(d)))
+    .on("mouseleave", ()=>tip())
+    .on("click", onCountryClick);
+  d3.select("#landPath").attr("d", path(topojson.merge(topoData, topoData.objects.countries.geometries)));
+  meshFor = null; drawMesh();
+
+  // 나라 이름: 큰 나라와 등록한 나라만
+  const big = features.map(f => ({ f, a: d3.geoArea(f) })).filter(o => o.a > 0.012 || findCountry(o.f.id));
+  const labels = big.map(({f,a}) => {
+    const b = mainlandBounds(f), c = path.centroid(mainlandFeature(f));
+    const text = (SHORT[f.properties.name] || f.properties.name).toUpperCase();
+    const fit = (b[1][0]-b[0][0]) * .85 / (text.length * .72);
+    return { text, x:c[0], y:c[1], size: Math.max(5, Math.min(15, Math.sqrt(a)*36, fit)), id:String(+f.id).padStart(3,"0") };
+  });
+  gLabels.selectAll("text").data(labels).join("text").attr("class","label")
+    .attr("x", d=>d.x).attr("y", d=>d.y).attr("dy",".35em").text(d=>d.text);
+  sizeMarks();
+}
+addEventListener("resize", ()=>{ layout(); globeSize(); render(false); });
+
+const findCountry = id => DB.countries.find(c => c.id === String(+id).padStart(3,"0"));
+const engName = c => (byId.get(c.id)?.properties.name || "").toUpperCase();
+// 마우스 오버 이름은 한글 (기록한 나라는 기록한 이름, 그 밖에는 한글 나라 이름, 없으면 영어)
+const labelOf = f => findCountry(f.id)?.name || koCountry(f.properties.name) || f.properties.name;
+
+function render(animate=true){
+  const {country, region, city} = view;
+  // 세계 ↔ 나라 전환: 지구본과 평면 지도를 바꿔 끼운다
+  const toWorld = !country;
+  if (toWorld !== document.body.classList.contains("globe")) {
+    if (toWorld) globeReturn(lastCountry); else jumpNext = true;
+    document.body.classList.toggle("globe", toWorld);
+  }
+  if (country) lastCountry = country;
+  drawMesh();
+  gCountries.selectAll("path").attr("class", d => {
+    const c = findCountry(d.id); let cls = "country";
+    if (c) cls += " " + statusOf(c);
+    if (country && c !== country) cls += " dim";
+    return cls;
+  });
+  // 등록한 나라 외곽선. 지금 보고 있는 나라는 상세 행정구역이 해안선을 그리므로
+  // 세계지도용 거친 외곽선을 겹쳐 그리지 않는다
+  const reg = DB.countries.filter(c => c !== country).map(c => ({ c, f: byId.get(c.id) })).filter(o => o.f);
+  gBorders.selectAll(".outline").data(reg, d=>d.c.id).join("path")
+    .attr("class", d => "outline " + statusOf(d.c)).attr("d", d => path(d.f));
+  gLabels.selectAll("text")
+    .classed("reg", d => !!findCountry(d.id))
+    .classed("hide", d => !!region || (country && d.id === country.id));
+
+  let items = [];
+  if (country && !region) items = country.regions.map(r => ({ ...r, ref:r, kind:"region" }));
+  else if (region && !city) {
+    // 지역 지도: 도시 표식 + 그 안의 다녀온 스팟(위치가 있는 것)을 처음부터 함께 보여 준다
+    const spots = region.cities.flatMap(c => c.places.map((p, i) => ({ ...p, ref:p, i, city:c, kind:"spot" })))
+      .filter(p => p.status === "visited" && hasLL(p));
+    items = [...spots, ...region.cities.map(c => ({ ...c, ref:c, kind:"city" }))];
+  }
+  else if (city) {
+    const pins = city.places.map((p,i) => ({ ...p, ref:p, i, kind:"place" })).filter(hasLL);
+    items = pins.length ? pins : [{ ...city, ref:city, kind:"here" }];
+    items.push(...photoSpots(city));   // 사진 속 장소(골프장 등) 핀
+  }
+
+  const m = gMarkers.selectAll("g.marker").data(items, d=>d.kind+d.name+(d.i ?? "")+(d.city?.name || ""));
+  m.exit().each(function(){ this.__gone = true; }).transition().duration(300).style("opacity",0).remove();
+  const enter = m.enter().append("g");
+  const mk = enter.append("g").attr("class","mk");
+  // 등장 애니메이션은 한 번만 (raise()로 순서를 바꿔도 다시 재생되지 않게)
+  mk.style("animation-delay", (d,i) => (animate ? 900 : 0) + i*90 + "ms")
+    .on("animationend", function(){ this.style.animation = "none"; });
+  mk.append("line").attr("class","lead").attr("x1",0).attr("y1",-8).attr("x2",0).attr("y2",-62);
+  mk.append("circle").attr("class","ring").attr("r",7);
+  mk.append("circle").attr("class","dot").attr("r",2);
+  mk.append("text").attr("class","t1").attr("x",9).attr("y",-52);
+  mk.append("text").attr("class","t2").attr("x",9).attr("y",-33);
+  mk.append("text").attr("class","t3").attr("x",9).attr("y",-16);
+
+  const all = enter.merge(m)
+    .attr("class", d => "marker " + (d.kind==="place" ? "place " + d.status : d.kind==="spot" ? "spot visited"
+      : d.kind==="psp" ? "psp visited " + d.cat.toLowerCase() : d.kind + " " + statusOf(d.ref)))
+    .attr("transform", d => { const [x,y] = projection([d.lng, d.lat]); return `translate(${x},${y})`; })
+    .on("click", function(e,d){ e.stopPropagation(); if (adding) return;
+      if (d.kind==="region") go({country, region:d.ref}); else if (d.kind==="city") go({country, region, city:d.ref});
+      else if (d.kind==="place") {   // 이미 선택된(확대된) 스팟을 다시 누르면 사진 갤러리로
+        const pl = city.places[d.i], on = this.classList.contains("sel");
+        if (on && pl?.media?.length) { openLB(pl.media, 0, [pl.name, city.name].filter((v, k, a) => a.indexOf(v) === k).join(", ")); openGal(); }
+        else focusPlace(d.i);
+      }
+      else if (d.kind==="spot") enterCountry({ country, region, city:d.city }, d.i, null, ++searchRun);
+      else if (d.kind==="psp") openLB(d.items, 0, spotLabel(d.name)); })
+    .on("mouseenter", function(e,d){ d3.select(this).raise(); if (d.kind==="place") highlight(d.i); })
+    .on("mouseleave", ()=>highlight(null));
+  all.select(".t1").text(d => d.kind === "psp" ? spotLabel(d.name) : d.name).attr("x", 9).attr("y", d => d.kind === "spot" ? 4 : -52);
+  all.select(".ring").attr("r", d => d.kind === "spot" ? 4.5 : 7);
+  gMarkers.selectAll("g.marker.city").raise();   // 도시 표식이 스팟보다 위
+  gMarkers.classed("crowd", items.filter(d => d.kind === "spot").length > 12);
+  all.select(".t2").text(d => line2(d));
+  all.select(".t3").text(d => line3(d));
+  sizeMarks();
+
+  gBorders.transition().duration(600).style("opacity", region ? 0 : 1);
+  updateAdmin(animate);
+  renderTitle(); renderRing(); renderPanel(); renderRecent();
+  if (animate) frame();
+}
+const cut = (s,n) => s.length > n ? s.slice(0,n) + "…" : s;
+function line2(d){
+  if (d.kind === "psp") return `${SPOT_CAT[d.cat] || "장소"} · 사진 ${d.items.length}장`;
+  if (d.kind === "region") { const n = d.ref.cities.length; return `도시 ${n}곳`; }
+  if (d.kind === "city" || d.kind === "here") { const n = d.ref.places.length; return `${n}곳`; }
+  return d.date || (d.status === "planned" ? "언젠가" : "");
+}
+function line3(d){
+  if (d.kind === "psp") { const ds = d.items.map(m => m.d).filter(Boolean); return ds.length ? fmtRange(ymd(Math.min(...ds)), ymd(Math.max(...ds))) : ""; }
+  if (d.kind === "place") return cut(d.note || (d.status==="visited" ? "다녀온 곳" : "가고 싶은 곳"), 18);
+  const ps = placesOf(d.ref), v = ps.filter(p=>p.status==="visited").length;
+  return `다녀온 곳 ${v} · 가고 싶은 곳 ${ps.length - v}`;
+}
+
+// 핀 이름 겹침 정리: 화면 위치를 기준으로, 이미 놓인 이름·핀과 겹치지 않는 자리(선 길이·좌우)를 고른다
+let labelRAF = 0;
+const layoutLabelsSoon = () => { if (!labelRAF) labelRAF = requestAnimationFrame(() => { labelRAF = 0; layoutLabels(); }); };
+function layoutLabels(){
+  const nodes = gMarkers.selectAll("g.marker.place, g.marker.psp").nodes().filter(g => !g.__gone);
+  if (!nodes.length) return;
+  const t = d3.zoomTransform(svg.node());
+  const info = nodes.map(g => {
+    const d = d3.select(g).datum(), [px, py] = projection([d.lng, d.lat]);
+    const t1 = g.querySelector(".t1"), t2 = g.querySelector(".t2"), t3 = g.querySelector(".t3");
+    const sel = g.classList.contains("sel"), three = sel || d.kind === "psp";
+    const w = Math.max(t1.getComputedTextLength(), three ? Math.max(t2.getComputedTextLength(), t3.getComputedTextLength()) : 0) + 4;
+    return { g, d, sel, three, w, x: t.x + px * t.k, y: t.y + py * t.k };
+  });
+  // 고른 곳 → 사진 속 장소 → 위쪽 핀 순으로 자리를 먼저 잡는다
+  info.sort((a, b) => (b.sel - a.sel) || ((b.d.kind === "psp") - (a.d.kind === "psp")) || (a.y - b.y));
+  const boxes = info.map(o => ({ x0: o.x - 8, x1: o.x + 8, y0: o.y - 8, y1: o.y + 8 }));   // 핀 자체
+  // 제목·오른쪽 패널(폰은 아래 시트) 위에는 이름을 놓지 않는다
+  const sv = svg.node().getBoundingClientRect();
+  ["tName", "crumbs", "panel"].forEach(id => { const el = document.getElementById(id); if (!el || (id === "panel" && !el.classList.contains("open"))) return;
+    const r = el.getBoundingClientRect(); if (r.width) boxes.push({ x0: r.left - sv.left, x1: r.right - sv.left, y0: r.top - sv.top - 4, y1: r.bottom - sv.top + 4 }); });
+  const hit = b => b.x0 < 4 || b.x1 > sv.width - 4 || b.y0 < 4   // 화면 밖으로 잘리는 자리도 피한다
+    || boxes.some(c => b.x0 < c.x1 && b.x1 > c.x0 && b.y0 < c.y1 && b.y1 > c.y0);
+  const LS = [62, 94, 126, 158, 190, 222, 38];
+  for (const o of info) {
+    const h = o.three ? 54 : 17;
+    let pick = null;
+    find: for (const L of LS) for (const side of [1, -1]) {
+      const y0 = o.y - L - 3, b = side > 0 ? { x0: o.x + 6, x1: o.x + 9 + o.w, y0, y1: y0 + h } : { x0: o.x - 9 - o.w, x1: o.x - 6, y0, y1: y0 + h };
+      if (!hit(b)) { pick = { L, side, b }; break find; }
+    }
+    if (!pick) pick = { L: 62, side: 1, b: null };
+    if (pick.b) boxes.push(pick.b);
+    const s = d3.select(o.g);
+    s.select(".lead").attr("y2", -pick.L);
+    ["t1", "t2", "t3"].forEach((c, i) => s.select("." + c).attr("y", -pick.L + [10, 29, 46][i]).attr("x", pick.side * 9)
+      .style("text-anchor", pick.side > 0 ? "start" : "end"));
+  }
+}
+function sizeMarks(){
+  gMarkers.selectAll("g.marker .mk").attr("transform", `scale(${1/k})`);
+  layoutLabelsSoon();
+  // 멀리서 보면 세부 경계선을 감춘다: 나라가 작으면 현 경계, 현이 작으면 시 경계
+  const k2 = k * k;
+  gAdmin.classed("hide1", adminArea.l1 * k2 < 60000).classed("hide2", adminArea.l2 * k2 < 25000);
+  // 구역 이름: 화면에서 충분히 넓은 구역만
+  gAdminLabels.selectAll("text").attr("font-size", 11/k).attr("letter-spacing", .5/k)
+    .classed("off", d => d.area * k * k < 2200);
+  gLabels.selectAll("text").attr("font-size", d => d.size / Math.sqrt(k));
+}
+
+/* 카메라 */
+function zoomToBounds([[x0,y0],[x1,y1]], pad=0.75, max=MAX_K){
+  cancelAnimationFrame(wheelRAF); wheelRAF = 0; wheelGoal = null; stopInertia();
+  const phone = W <= 640;
+  const panelW = view.city && !phone ? Math.min(380, W*.88) + 24 : 0;
+  const vw = W - panelW;
+  // 폰 도시 화면: 위 제목과 아래 시트 사이에 맞춘다 (핀 이름이 위로 붙으므로 위쪽 여유를 더 둔다)
+  const top = phone && view.city ? 150 : 0, bottom = phone && view.city ? H - Math.min(H*.52, 520) - 8 : H;
+  const vh = bottom - top;
+  const fitW = phone && view.city ? vw * .72 : vw;   // 폰: 양옆에 핀 이름 자리를 남긴다
+  const s = Math.min(max, pad / Math.max((x1-x0)/fitW, (y1-y0)/vh));
+  // 왼쪽 위 제목 영역을 피해 살짝 오른쪽·아래로
+  const t = d3.zoomIdentity.translate(vw/2 + (view.city || phone ? 0 : W*.04) - s*(x0+x1)/2, top + vh/2 + (phone && view.city ? 30 : 20) - s*(y0+y1)/2).scale(s);
+  if (view.country && !view.region) countryFitK = s;
+  // 지구본에서 넘어올 때는 날아가지 않고 바로 그 나라에서 시작
+  if (jumpNext) { jumpNext = false; svg.interrupt().call(zoom.transform, t); return updateTiles(); }
+  svg.transition().duration(1500).ease(d3.easeCubicInOut).call(zoom.transform, t);
+}
+function boxAround(points, minDeg){
+  const lngs = points.map(p=>p.lng), lats = points.map(p=>p.lat);
+  let [a,b] = d3.extent(lngs), [c,d] = d3.extent(lats);
+  const cx=(a+b)/2, cy=(c+d)/2, hw=Math.max((b-a)/2, minDeg), hh=Math.max((d-c)/2, minDeg*.6);
+  const p0 = projection([cx-hw, cy+hh]), p1 = projection([cx+hw, cy-hh]);
+  return [[Math.min(p0[0],p1[0]), Math.min(p0[1],p1[1])],[Math.max(p0[0],p1[0]), Math.max(p0[1],p1[1])]];
+}
+const SHORT = { "United States of America":"United States", "Central African Rep.":"C.A.R.", "Dem. Rep. Congo":"D.R. Congo" };
+function mainlandFeature(f){ // 해외 영토 제외: 가장 큰 폴리곤
+  if (f.geometry.type !== "MultiPolygon") return f;
+  const polys = f.geometry.coordinates.map(c => ({type:"Polygon", coordinates:c}));
+  return polys.sort((a,b)=>d3.geoArea(b)-d3.geoArea(a))[0];
+}
+const mainlandBounds = f => path.bounds(mainlandFeature(f));
+function frame(){
+  const {country, region, city} = view;
+  // 세계 단계는 지구본이 맡는다: 평면 지도는 사라진 뒤 조용히 원위치
+  if (!country) return setTimeout(() => { if (!view.country) svg.interrupt().call(zoom.transform, d3.zoomIdentity); }, 850);
+  if (city) return zoomToBounds(boxAround([city, ...city.places.filter(hasLL)], .03), .6);
+  if (region) return zoomToBounds(boxAround(region.cities.length ? region.cities : [region], .5), .7);
+  const f = byId.get(country.id);
+  let b = f ? mainlandBounds(f) : boxAround(country.regions, 3);
+  if (country.regions.length) {
+    const r = boxAround(country.regions, 1);
+    b = [[Math.min(b[0][0], r[0][0]), Math.min(b[0][1], r[0][1])], [Math.max(b[1][0], r[1][0]), Math.max(b[1][1], r[1][1])]];
+  }
+  zoomToBounds(b, .72);
+}
+
+function go(v){ view = { country:null, region:null, city:null, ...v }; render(); }
+function back(){
+  const {country, region, city} = view;
+  if (city) go({country, region}); else if (region) go({country}); else if (country) go({});
+}
+function onCountryClick(e, d){
+  if (adding) return;
+  const c = findCountry(d.id);
+  if (c && view.country !== c) go({country:c});
+}
+
+/* ---------------- HUD ---------------- */
+// 메인 오른쪽: 최근 다녀온 스팟 10곳 (끝난 날짜 기준 최신순). 누르면 그 여행지로 이동
+function placeTime(p){
+  const ds = (p.media || []).map(m => m.d).filter(Boolean);
+  const t = Date.parse(p.end || p.start || "") || (ds.length ? Math.max(...ds) : 0);
+  return t || 0;
+}
+function renderRecent(){
+  const el = document.getElementById("recent"); if (!el) return;
+  const list = [];
+  DB.countries.forEach(country => country.regions.forEach(region => region.cities.forEach(city => city.places.forEach((p, i) => {
+    if (p.status === "visited") list.push({ country, region, city, p, i, t: placeTime(p) }); }))));
+  list.sort((a, b) => b.t - a.t);
+  const top = list.slice(0, 20);
+  const key = top.map(x => x.p.name + x.t + x.city.name).join("|");
+  if (el.dataset.key === key) return; el.dataset.key = key;
+  if (!top.length) return el.innerHTML = "";
+  el.innerHTML = `<div class="rh">최근 다녀온 곳</div><ol>${top.map((x, k) => `<li data-k="${k}" class="${x.p.golf ? "golf" : ""}" style="animation-delay:${.15 + k * .06}s">
+    <span class="d">${esc(x.p.date || (x.t ? ymd(x.t).replace(/-/g, ".") : ""))}</span>
+    <span class="n">${esc(x.p.name)}</span>
+    <span class="s">${esc([x.city.name !== x.p.name ? x.city.name : x.region.name, x.country.name].join(" · "))}</span></li>`).join("")}</ol>`;
+  el.querySelectorAll("li").forEach(li => li.onclick = () => {
+    const x = top[+li.dataset.k];
+    enterCountry({ country: x.country, region: x.region, city: x.city }, x.i, null, ++searchRun);
+  });
+}
+function renderTitle(){
+  const {country, region, city} = view;
+  const cur = city || region || country;
+  const all = DB.countries.flatMap(placesOf);
+  let name, sub, stat, desc;
+  if (!cur) {
+    const vC = DB.countries.filter(c=>statusOf(c)==="visited").length;
+    const cities = DB.countries.flatMap(c=>c.regions.flatMap(r=>r.cities)).filter(c=>statusOf(c)==="visited").length;
+    name = "KANG'S TRAVEL"; sub = "인생은 한번뿐이다";
+    stat = `${vC}개 나라 · ${cities}개 도시`;
+    desc = `지금까지 다녀온 나라와 도시,<br>그리고 가고 싶은 곳 ${all.filter(p=>p.status==="planned").length}곳`;
+  } else {
+    const ps = placesOf(cur), v = ps.filter(p=>p.status==="visited").length;
+    name = cur === country ? engName(country) : cur.name;
+    sub = cur === country ? country.name : (cur === region ? `${country.name} · 지역` : `${region.name} · 도시`);
+    const kids = cur.regions ? [cur.regions.length, "지역"] : cur.cities ? [cur.cities.length, "도시"] : null;
+    stat = kids ? `${kids[0]}개 ${kids[1]} · ${ps.length}곳` : `${ps.length}곳의 기록`;
+    desc = `다녀온 곳 ${v} · 가고 싶은 곳 ${ps.length - v}`;
+  }
+  const iso = country && isoOf(country.id);   // 나라 안에서는 이름 왼쪽에 국기
+  const flag = iso ? `<img class="flag" src="https://flagcdn.com/w160/${iso}.png" alt="" onload="this.classList.add('on')" onerror="this.remove()">` : "";
+  document.getElementById("tName").innerHTML = `${flag}${esc(name)}<small>${esc(sub)}</small>`;
+  document.getElementById("tStat").textContent = stat;
+  document.getElementById("tDesc").innerHTML = desc;
+
+  const parts = [["세계", {}]];
+  if (country) parts.push([country.name, {country}]);
+  if (region) parts.push([region.name, {country, region}]);
+  if (city) parts.push([city.name, {country, region, city}]);
+  const el = document.getElementById("crumbs"); el.innerHTML = "";
+  parts.slice(0,-1).forEach(([n, v], i) => {
+    const s = document.createElement("span"); s.textContent = n; s.onclick = () => go(v); el.appendChild(s);
+    el.insertAdjacentHTML("beforeend", "<i>›</i>");
+  });
+  el.style.visibility = parts.length > 1 ? "visible" : "hidden";
+  document.getElementById("hint").innerHTML = country
+    ? "휠로 확대 &nbsp;·&nbsp; 끌어서 이동 &nbsp;·&nbsp; ESC로 돌아가기"
+    : "끌어서 돌리기 &nbsp;·&nbsp; 휠로 확대 &nbsp;·&nbsp; 나라를 눌러 보기";
+}
+function renderRing(){
+  const {country, region} = view;
+  let pct, cap;
+  if (!country) {
+    const vC = DB.countries.filter(c=>statusOf(c)==="visited").length;
+    pct = vC / 195 * 100; cap = "세계 195개국 중<br>다녀온 나라의 비율";
+  } else {
+    const cur = region || country, ps = placesOf(cur);
+    pct = ps.length ? ps.filter(p=>p.status==="visited").length / ps.length * 100 : 0;
+    cap = `${esc(cur.name)}에서 기록한 곳 중<br>이미 다녀온 곳의 비율`;
+  }
+  const C = 2*Math.PI*46;
+  d3.select("#ring .arc").attr("stroke-dasharray", C).attr("stroke-dashoffset", C * (1 - pct/100));
+  document.getElementById("rPct").textContent = (pct < 10 ? pct.toFixed(1) : Math.round(pct)) + " %";
+  document.getElementById("rCap").innerHTML = cap;
+}
+
+// 미니 위치 지도
+function renderPanel(){
+  const p = document.getElementById("panel"), {country, region, city} = view;
+  document.body.classList.toggle("city", !!city);
+  if (!city) { p.classList.remove("open"); return; }
+  const v = city.places.filter(x=>x.status==="visited").length;
+  // 골프장 여행지는 아래 "사진 속 장소 › 골프장"에서만 보여 준다
+  const list = city.places.map((pl,i) => pl.golf ? "" : `
+    <li data-i="${i}" class="${pl.status} ${hasLL(pl) ? "has" : ""}">
+      <div class="meta">${pl.status==="visited" ? "다녀온 곳" : "가고 싶은 곳"}${pl.date ? " · "+esc(pl.date) : ""}</div>
+      <div class="nm">${esc(pl.name)}</div>
+      ${pl.note ? `<div class="note">${esc(pl.note)}</div>` : ""}
+      ${pl.media?.length ? `<div class="thumbs">${pl.media.slice(0, 5).map((m, j) => `<span class="th ${m.k === "v" ? "v" : ""}" data-i="${i}" data-j="${j}"></span>`).join("")}${pl.media.length > 5 ? `<span class="th more" data-i="${i}" data-j="5">+${pl.media.length - 5}</span>` : ""}</div>` : ""}
+      <div class="acts"><button class="edit" data-i="${i}">사진·편집</button><button class="loc" data-i="${i}">${hasLL(pl) ? "위치 옮기기" : "위치 지정"}</button>
+      <button class="del" data-i="${i}">삭제</button></div></li>`).join("");
+  p.innerHTML = `<div class="kicker">${esc(country.name)} · ${esc(region.name)}</div><h2>${esc(city.name)}</h2>
+    <div class="sum">${city.places.length}곳<span>다녀온 곳 ${v} · 가고 싶은 곳 ${city.places.length - v}</span></div>
+    ${city.places.length ? `<ul>${list}</ul>` : `<div class="empty">아직 기록된 여행지가 없어요.<br>오른쪽 위 + 버튼을 눌러 기록해 보세요.</div>`}
+    <div id="spots"></div>`;
+  renderSpots(city);
+  p.querySelectorAll(".del").forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    const pl = city.places[+b.dataset.i], n = pl.media?.length || 0;
+    if (!await askYes(n ? `이 여행지와 사진·영상 ${n}개를 삭제할까요?` : "이 여행지를 삭제할까요?", "삭제하면 되돌릴 수 없어요.")) return;
+    city.places.splice(+b.dataset.i, 1); save(); render(false);
+    if (n) mDel(pl.media.map(m => m.id)).catch(() => {});
+  });
+  p.querySelectorAll(".edit").forEach(b => b.onclick = e => { e.stopPropagation(); openRec({ country, region, city, i: +b.dataset.i }); });
+  p.querySelectorAll(".thumbs .th").forEach(t => {
+    const pl = city.places[+t.dataset.i], m = pl.media[+t.dataset.j];
+    if (!t.classList.contains("more")) thumbURL(m.id).then(u => { if (u) t.innerHTML = `<img src="${u}" alt="">`; });
+    t.onclick = e => { e.stopPropagation(); openLB(pl.media, +t.dataset.j, [pl.name, city.name].filter((v, k, a) => a.indexOf(v) === k).join(", ")); };
+  });
+  p.querySelectorAll(".loc").forEach(b => b.onclick = e => { e.stopPropagation(); startAdding(+b.dataset.i); });
+  p.querySelectorAll("li").forEach(li => {
+    const i = +li.dataset.i;
+    li.onclick = () => focusPlace(i);
+    li.onmouseenter = () => highlight(i);
+    li.onmouseleave = () => highlight(null);
+  });
+  p.classList.add("open");
+}
+
+/* ---------------- 사진 속 장소 (골프장·숙소·명소 …) ----------------
+   사진 GPS가 OpenStreetMap에서 어떤 시설 구역 안에 있는지(is_in) 찾아 시설별로 묶는다.
+   결과는 사진마다 m.sp(시설 이름)·m.st(종류)로 저장해 다시 묻지 않는다. 이름은 한글로 번역해 함께 보여 줌 */
+const SPOT_CAT = { GOLF:"골프장", STAY:"숙소", SIGHT:"명소", FOOD:"맛집·카페", PARK:"공원·레저", SPOT:"장소", OTHER:"그 밖의 사진" };
+const SPOT_ORDER = Object.keys(SPOT_CAT);
+function spotOf(tags){   // 여러 구역 중 가장 구체적인 것 하나와 그 종류
+  const t = tags, v = t.leisure || t.tourism || t.amenity || t.historic || "";
+  if (t.leisure === "golf_course" || t.sport === "golf") return [0, "GOLF"];
+  if (/^(hotel|resort|guest_house|hostel|motel|apartment|camp_site|chalet)$/.test(t.tourism) || t.leisure === "resort") return [1, "STAY"];
+  if (t.tourism || t.historic || t.amenity === "place_of_worship") return [2, "SIGHT"];
+  if (/^(restaurant|cafe|fast_food|bar|pub|food_court|ice_cream)$/.test(t.amenity)) return [3, "FOOD"];
+  if (t.leisure && t.leisure !== "nature_reserve") return [4, "PARK"];
+  if (t.amenity && t.amenity !== "parking") return [5, "SPOT"];
+  if (t.building && t.building !== "yes" || (t.building && t.name)) return [6, "SPOT"];
+  return v ? [7, "SPOT"] : null;
+}
+// 공개 서버가 붐비면(502/429) 잠시 쉬었다가 다시. 미러는 JSON으로 답할 때만 받아들인다
+async function overpass(q){
+  const eps = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+  for (let attempt = 0; attempt < 4; attempt++) {
+    for (const ep of eps) {
+      const ac = new AbortController(), t = setTimeout(() => ac.abort(), 120000);
+      try {
+        const r = await fetch(ep, { method:"POST", body:"data=" + encodeURIComponent(q), signal:ac.signal });
+        if (r.ok && /json/.test(r.headers.get("content-type") || "")) return await r.json();
+      } catch {} finally { clearTimeout(t); }
+    }
+    await new Promise(r => setTimeout(r, 6000 * (attempt + 1)));
+  }
+  throw new Error("overpass");
+}
+const spotRun = new Map();
+function analyzeSpots(city){
+  if (spotRun.has(city)) return spotRun.get(city);
+  const job = (async () => {
+    const ms = city.places.flatMap(p => p.media || []).filter(m => m.lat != null && m.sp === undefined);
+    const key = m => m.lat.toFixed(4) + "," + m.lng.toFixed(4), keys = [...new Set(ms.map(key))], res = {};
+    for (let i = 0; i < keys.length; i += 50) {
+      const part = keys.slice(i, i + 50);
+      const j = await overpass("[out:json][timeout:110];" + part.map((k, n) =>
+        `make pt ix=${n};out;is_in(${k})->.a;area.a[name][~"^(leisure|tourism|amenity|historic|building|sport)$"~"."];out tags;`).join(""));
+      let cur = null;
+      j.elements.forEach(e => {
+        if (e.type === "pt") { cur = part[+e.tags.ix]; return; }
+        const sc = spotOf(e.tags); if (!sc || !cur) return;
+        if (!res[cur] || sc[0] < res[cur].rank) res[cur] = { rank: sc[0], cat: sc[1], name: e.tags["name:ko"] || e.tags.name };
+      });
+    }
+    ms.forEach(m => { const r = res[key(m)]; m.sp = r?.name || ""; if (r) m.st = r.cat; else delete m.st; });
+    save();
+  })();
+  spotRun.set(city, job);
+  job.finally(() => spotRun.delete(city)).catch(() => {});   // 끝나면 비워 둬서 나중에 추가한 사진도 분석
+  return job;
+}
+const spotKo = name => {   // 일본어 등 외국어 이름 → 한글 (번역이 한글이 아니면 원래 이름)
+  const k = "sp:" + name;
+  if (/[가-힣]/.test(name) || !/[^\x00-\x7F]/.test(name)) return Promise.resolve(name);
+  if (k in mtCache) return Promise.resolve(mtCache[k] || name);
+  if (!mtPending.has(k)) mtPending.set(k, fetch("https://api.mymemory.translated.net/get?langpair=ja|ko&q=" + encodeURIComponent(name))
+    .then(r => r.json()).then(j => { const t = (j.responseData?.translatedText || "").trim();
+      mtCache[k] = /[가-힣]/.test(t) && !/[\u3040-\u30ff]/.test(t) ? t : ""; store?.setItem(MT_KEY, JSON.stringify(mtCache)); })
+    .catch(() => {}));
+  return mtPending.get(k).then(() => mtCache[k] || name);
+};
+// 사진 속 장소 → 지도 핀 (같은 장소 사진들의 GPS 중앙값 위치)
+const spotLabel = name => mtCache["sp:" + name] || name;
+function photoSpots(city){
+  const map = new Map();
+  city.places.filter(p => !p.golf).flatMap(p => p.media || []).forEach(m => { if (!m.sp || m.lat == null) return;
+    const id = (m.st || "SPOT") + "|" + m.sp; if (!map.has(id)) map.set(id, { name: m.sp, cat: m.st || "SPOT", items: [] });
+    map.get(id).items.push(m); });
+  const med = a => { a = [...a].sort((x, y) => x - y); return a[a.length >> 1]; };
+  return [...map.values()].map(g => ({ ...g, kind:"psp", lng: med(g.items.map(m => m.lng)), lat: med(g.items.map(m => m.lat)) }));
+}
+/* 골프장 사진은 골프장 이름의 여행지로 따로 떼어 그 위치에 핀을 꽂는다 (기록을 저장할 때 자동 실행) */
+const medOf = a => { a = [...a].sort((x, y) => x - y); return a[a.length >> 1]; };
+function fixDates(pl){
+  const ds = (pl.media || []).map(m => m.d).filter(Boolean);
+  if (!ds.length) return;
+  const a = ymd(Math.min(...ds)), b = ymd(Math.max(...ds));
+  Object.assign(pl, { start: a, end: b, date: fmtRange(a, b) });
+}
+async function splitGolf(city){
+  await analyzeSpots(city);
+  const groups = new Map();
+  city.places.forEach(pl => { if (pl.golf) return;
+    (pl.media || []).forEach(m => { if (m.st !== "GOLF" || !m.sp) return;
+      if (!groups.has(m.sp)) groups.set(m.sp, []); groups.get(m.sp).push({ m, pl }); }); });
+  if (!groups.size) return 0;
+  for (const [name, list] of groups) {
+    let gp = city.places.find(p => p.golf === name);
+    if (!gp) city.places.push(gp = { name: await spotKo(name), golf: name, status: "visited", note: "", media: [] });
+    list.forEach(({ m, pl }) => { pl.media.splice(pl.media.indexOf(m), 1); gp.media.push(m); });
+    gp.media.sort((a, b) => (a.d || 0) - (b.d || 0));
+    const pts = gp.media.filter(m => m.lat != null);
+    gp.lng = medOf(pts.map(m => m.lng)); gp.lat = medOf(pts.map(m => m.lat));
+    fixDates(gp);
+  }
+  // 사진이 모두 골프장으로 옮겨져 빈 여행지(메모도 없는 것)는 지운다
+  for (let i = city.places.length - 1; i >= 0; i--) { const pl = city.places[i];
+    if (pl.golf) continue;
+    if (pl.media && !pl.media.length) { delete pl.media; if (!pl.note) city.places.splice(i, 1); }
+    else fixDates(pl); }
+  save();
+  return groups.size;
+}
+async function splitGolfAll(cities){
+  let n = 0;
+  for (const c of new Set(cities)) { try { n += await splitGolf(c); } catch (e) { console.warn("golf", e); } }
+  if (n) { toast(`골프장 ${n}곳을 골프장 이름으로 따로 핀을 꽂았어요`); if (view.country) render(false); }
+}
+let spotGroups = [];
+function renderSpots(city){
+  const el = $("spots"); if (!el) return;
+  const all = city.places.flatMap(p => (p.media || []));
+  if (!all.length) return el.innerHTML = "";
+  if (all.some(m => m.lat != null && m.sp === undefined)) {
+    el.innerHTML = `<div class="sh">사진 속 장소</div><p class="sw">사진 위치로 골프장·숙소·명소를 찾는 중이에요 … (처음 한 번, 1~2분 걸릴 수 있어요)</p>`;
+    analyzeSpots(city).then(() => { if (view.city === city) render(false); })
+      .catch(() => { if (view.city === city) el.innerHTML = `<div class="sh">사진 속 장소</div><p class="sw">지금은 장소를 찾을 수 없어요 · <a href="#" id="spRetry">다시 시도</a></p>`;
+        $("spRetry")?.addEventListener("click", e => { e.preventDefault(); renderSpots(city); }); });
+    return;
+  }
+  const map = new Map();
+  all.forEach(m => { const g = m.sp ? m.sp : "", cat = m.sp ? (m.st || "SPOT") : "OTHER", id = cat + "|" + g;
+    if (!map.has(id)) map.set(id, { name: g, cat, items: [] }); map.get(id).items.push(m); });
+  spotGroups = [...map.values()].sort((a, b) => SPOT_ORDER.indexOf(a.cat) - SPOT_ORDER.indexOf(b.cat) || b.items.length - a.items.length);
+  if (spotGroups.length === 1 && spotGroups[0].cat === "OTHER") return el.innerHTML = "";
+  const day = ms => { const ds = ms.map(m => m.d).filter(Boolean); if (!ds.length) return "";
+    const a = ymd(Math.min(...ds)), b = ymd(Math.max(...ds)); return fmtRange(a, b); };
+  let html = `<div class="sh">사진 속 장소</div>`, lastCat = "";
+  spotGroups.forEach((g, gi) => {
+    if (g.cat !== lastCat) { lastCat = g.cat; const n = spotGroups.filter(x => x.cat === g.cat).length;
+      html += `<div class="sk ${g.cat.toLowerCase()}">${SPOT_CAT[g.cat]}${g.cat !== "OTHER" ? ` <b>${n}</b>` : ""}</div>`; }
+    html += `<div class="srow" data-g="${gi}">
+      <div class="stx">${g.name ? `<span class="nm" data-orig="${esc(g.name)}">${esc(g.name)}</span><span class="or">${esc(g.name)}</span>` : ""}
+        <span class="mt">${day(g.items)} · ${g.items.length}장</span></div>
+      <div class="sth">${g.items.slice(0, 4).map((m, j) => `<span class="th ${m.k === "v" ? "v" : ""}" data-g="${gi}" data-j="${j}"></span>`).join("")}${g.items.length > 4 ? `<span class="th more" data-g="${gi}" data-j="4">+${g.items.length - 4}</span>` : ""}</div></div>`;
+  });
+  el.innerHTML = html;
+  el.querySelectorAll(".th").forEach(t => { const g = spotGroups[+t.dataset.g], m = g.items[+t.dataset.j];
+    if (!t.classList.contains("more")) thumbURL(m.id).then(u => { if (u) t.innerHTML = `<img src="${u}" alt="">`; }); });
+  el.querySelectorAll(".srow").forEach(r => r.onclick = e => {
+    const g = spotGroups[+r.dataset.g], t = e.target.closest(".th");
+    openLB(g.items, t ? +t.dataset.j : 0, g.name ? (el.querySelector(`.srow[data-g="${r.dataset.g}"] .nm`)?.textContent || g.name) : city.name);
+  });
+  el.querySelectorAll(".nm[data-orig]").forEach(n => spotKo(n.dataset.orig).then(ko => {
+    n.textContent = ko; const o = n.nextElementSibling; if (o) o.style.display = ko === n.dataset.orig ? "none" : "";
+    gMarkers.selectAll("g.marker.psp").filter(d => d.name === n.dataset.orig).select(".t1").text(ko); }));
+}
+
+// 목록 ↔ 지도 표식 연동
+function highlight(i){
+  gMarkers.selectAll("g.place").classed("hl", d => d.i === i).filter(d => d.i === i).raise();
+  document.querySelectorAll("#panel li").forEach(li => li.classList.toggle("hl", +li.dataset.i === i));
+}
+function focusPlace(i){
+  const pl = view.city?.places[i]; if (!pl) return;
+  const li = document.querySelector(`#panel li[data-i="${i}"]`);
+  li?.scrollIntoView({ block:"nearest", behavior:"smooth" });
+  if (!li && pl.golf) {   // 골프장은 사진 속 장소 목록의 그 골프장으로
+    const g = spotGroups.findIndex(x => x.cat === "GOLF" && x.name === pl.golf);
+    document.querySelector(`#spots .srow[data-g="${g}"]`)?.scrollIntoView({ block:"nearest", behavior:"smooth" });
+  }
+  document.querySelectorAll("#panel li").forEach(el => el.classList.toggle("sel", el === li));
+  gMarkers.selectAll("g.place").classed("sel", d => d.i === i).filter(d => d.i === i).raise();
+  layoutLabelsSoon();
+  // 고른 곳만 크게 확대하면 다른 핀이 화면 밖으로 나가므로, 이 도시의 핀이 모두 보이는 범위로 맞추고 고른 곳만 강조한다
+  if (hasLL(pl)) zoomToBounds(boxAround(view.city.places.filter(hasLL), .01), .6);
+  else toast("아직 지도 위치가 없어요 · 위치 지정을 눌러 표시해 보세요");
+}
+
+const esc = s => String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const tipEl = document.getElementById("tip");
+function tip(e, text){
+  if (!e) return tipEl.style.opacity = 0;
+  tipEl.textContent = text; tipEl.style.opacity = 1;
+  tipEl.style.left = e.clientX + 14 + "px"; tipEl.style.top = e.clientY + 14 + "px";
+}
+let toastT;
+function toast(msg, ms=2600){
+  const t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastT); if (ms) toastT = setTimeout(()=>t.classList.remove("show"), ms);
+}
+
+/* ---------------- 추가 ---------------- */
+let adding = false, pending = null, relocate = null;
+document.getElementById("addBtn").onclick = () => adding ? stopAdding() : startAdding();
+function startAdding(moveIndex = null){
+  const {country, region, city} = view;
+  relocate = moveIndex;
+  adding = true; document.body.classList.add("adding");
+  toast(moveIndex != null ? `「${city.places[moveIndex].name}」 위치를 지도에서 클릭하세요`
+    : !country ? "지도에서 나라를 클릭하세요" : !region ? "지도에서 지역 위치를 클릭하세요"
+    : !city ? "지도에서 도시 위치를 클릭하세요" : "여행지 위치를 지도에서 클릭하세요", 0);
+}
+function stopAdding(){ adding = false; document.body.classList.remove("adding"); document.getElementById("toast").classList.remove("show"); }
+
+svg.on("click", e => {
+  if (!adding && !recPick) return;
+  const [mx, my] = d3.zoomTransform(svg.node()).invert(d3.pointer(e, svg.node()));
+  const ll = projection.invert([mx, my]); if (!ll) return;
+  if (recPick) return recPicked(ll);
+  stopAdding();
+  if (view.city) {
+    if (relocate != null) { // 기존 여행지 위치 지정·수정
+      const pl = view.city.places[relocate]; [pl.lng, pl.lat] = ll; relocate = null;
+      save(); return render(false);
+    }
+    return openForm({ kind:"place", ll });
+  }
+  if (!view.country) {
+    const f = features.find(f => d3.geoContains(f, ll));
+    if (!f) return toast("나라 위를 클릭해 주세요");
+    const id = String(+f.id).padStart(3,"0"), exist = findCountry(id);
+    if (exist) return go({country:exist});
+    openForm({ kind:"country", id, name:f.properties.name, ll });
+  } else openForm({ kind: view.region ? "city" : "region", ll });
+});
+
+const modal = document.getElementById("modal"), form = document.getElementById("form");
+function openForm(p){
+  pending = p;
+  const t = { country:"새 나라", region:`${view.country?.name} · 새 지역`, city:`${view.region?.name} · 새 도시`, place:`${view.city?.name} · 새 여행지` }[p.kind];
+  document.getElementById("fTitle").textContent = t;
+  form.reset(); document.getElementById("fName").value = p.name || "";
+  document.getElementById("placeExtra").style.display = p.kind === "place" ? "" : "none";
+  modal.classList.add("show"); setTimeout(()=>document.getElementById("fName").focus(), 50);
+}
+document.getElementById("fCancel").onclick = () => modal.classList.remove("show");
+form.onsubmit = e => {
+  e.preventDefault();
+  const name = document.getElementById("fName").value.trim(); if (!name) return;
+  const status = form.st.value, p = pending, [lng, lat] = p.ll || [];
+  if (p.kind === "country") {
+    const c = { id:p.id, name, status, regions:[] }; DB.countries.push(c); save(); modal.classList.remove("show");
+    return go({country:c});
+  }
+  if (p.kind === "region") view.country.regions.push({ name, lng, lat, status, cities:[] });
+  if (p.kind === "city") view.region.cities.push({ name, lng, lat, status, places:[] });
+  if (p.kind === "place") view.city.places.push({ name, status, lng, lat,
+    date: document.getElementById("fDate").value.trim(), note: document.getElementById("fNote").value.trim() });
+  save(); modal.classList.remove("show"); render(false);
+};
+
+/* ---------------- 여행 기록하기: 사진·영상 ----------------
+   파일 원본과 썸네일은 브라우저 IndexedDB(wanderlines-media)에, 여행지에는 id·날짜·좌표만 둔다.
+   사진은 EXIF(찍은 날짜·GPS), 영상은 MP4/MOV 머리 정보(만든 날짜·ISO 6709 위치)를 직접 읽는다. */
+const $ = id => document.getElementById(id);
+let mdbP = null;
+const mdb = () => mdbP ||= new Promise((res, rej) => {
+  const r = indexedDB.open("wanderlines-media", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("m", { keyPath:"id" });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function mTx(mode, fn){
+  const db = await mdb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction("m", mode); let out; const rq = fn(tx.objectStore("m"));
+    if (rq) rq.onsuccess = () => out = rq.result;
+    tx.oncomplete = () => res(out); tx.onerror = tx.onabort = () => rej(tx.error);
+  });
+}
+const mPut = o => mTx("readwrite", st => { st.put(o); });
+const mGet = id => VIEW ? Promise.resolve(null) : mTx("readonly", st => st.get(id));   // 공유용은 브라우저 저장소를 쓰지 않음
+const mDel = ids => ids.length ? mTx("readwrite", st => { ids.forEach(id => st.delete(id)); }) : Promise.resolve();
+const thumbCache = new Map();
+// 사진·영상 파일 경로: 기록의 p(원본)·t(썸네일). 없으면 records.js 에서 같은 id·파일 이름으로 찾는다
+let seedByName = null;
+function mediaFiles(id){
+  const find = db => { for (const c of db?.countries || []) for (const r of c.regions || []) for (const ci of r.cities || [])
+    for (const pl of ci.places || []) for (const m of pl.media || []) if (m.id === id) return m; };
+  if (!seedByName) { seedByName = new Map(); (window.WL_SEED?.countries || []).forEach(c => c.regions.forEach(r => r.cities.forEach(ci => ci.places.forEach(pl => (pl.media || []).forEach(m => seedByName.set(m.n, m)))))); }
+  const m = find(DB), s = find(window.WL_SEED) || (m && seedByName.get(m.n));
+  const enc = v => v ? encodeURI(v).replace(/#/g, "%23") : null;
+  return { p: enc(m?.p || s?.p), t: enc(m?.t || s?.t) };
+}
+const thumbURL = id => {
+  if (!thumbCache.has(id)) thumbCache.set(id, mGet(id).catch(() => null)
+    .then(r => r?.thumb ? URL.createObjectURL(r.thumb) : mediaFiles(id).t || mediaFiles(id).p || null));
+  return thumbCache.get(id);
+};
+
+// 사진 EXIF: 찍은 날짜(현지 시각)와 GPS. JPEG·HEIC 모두 "Exif\0\0" 뒤의 TIFF 머리를 찾아 읽는다
+function readExif(buf){
+  const u = new Uint8Array(buf); let s = -1;
+  for (let i = 0; i < u.length - 8; i++)
+    if (u[i]===0x45 && u[i+1]===0x78 && u[i+2]===0x69 && u[i+3]===0x66 && u[i+4]===0 && u[i+5]===0 && (u[i+6]===0x49 || u[i+6]===0x4D)) { s = i + 6; break; }
+  if (s < 0) return {};
+  const dv = new DataView(buf), le = u[s] === 0x49, n = u.length - s;
+  const g16 = o => dv.getUint16(s + o, le), g32 = o => dv.getUint32(s + o, le);
+  const ifd = (o, want) => { const out = {}; if (o + 2 > n) return out;
+    const cnt = g16(o);
+    for (let j = 0; j < cnt; j++) { const e = o + 2 + j * 12; if (e + 12 > n) break;
+      const tag = g16(e); if (want.includes(tag)) out[tag] = { type:g16(e + 2), cnt:g32(e + 4), off:e + 8 }; }
+    return out; };
+  const at = en => ({1:1,2:1,3:2,4:4,5:8,7:1,9:4,10:8}[en.type] || 1) * en.cnt > 4 ? g32(en.off) : en.off;
+  const str = en => { const o = at(en); let t = ""; for (let j = 0; j < en.cnt - 1 && o + j < n; j++) t += String.fromCharCode(u[s + o + j]); return t; };
+  const rat = (en, j) => { const o = at(en) + j * 8; if (o + 8 > n) return 0; const d = g32(o + 4); return d ? g32(o) / d : 0; };
+  const out = {};
+  try {
+    const i0 = ifd(g32(4), [0x8769, 0x8825, 0x0132]);
+    let dt = "";
+    if (i0[0x8769]) { const ex = ifd(g32(i0[0x8769].off), [0x9003, 0x9004]); const en = ex[0x9003] || ex[0x9004]; if (en) dt = str(en); }
+    if (!dt && i0[0x0132]) dt = str(i0[0x0132]);
+    const m = dt.match(/(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/);
+    if (m && +m[1] > 1990) out.date = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+    if (i0[0x8825]) {
+      const gp = ifd(g32(i0[0x8825].off), [1, 2, 3, 4]);
+      if (gp[2] && gp[4]) {
+        const dms = en => rat(en, 0) + rat(en, 1) / 60 + rat(en, 2) / 3600;
+        let lat = dms(gp[2]), lng = dms(gp[4]);
+        if (gp[1] && str(gp[1]) === "S") lat = -lat;
+        if (gp[3] && str(gp[3]) === "W") lng = -lng;
+        if ((lat || lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) Object.assign(out, { lat, lng });
+      }
+    }
+  } catch {}
+  return out;
+}
+// 영상 MP4/MOV: moov 상자만 읽어 만든 날짜와 위치(ISO 6709, 예: +37.5665+126.9780/)를 찾는다
+async function readVideoMeta(file){
+  let off = 0, moov = null;
+  for (let i = 0; i < 60 && off + 8 <= file.size; i++) {
+    const h = new DataView(await file.slice(off, off + 16).arrayBuffer());
+    let size = h.getUint32(0);
+    const type = String.fromCharCode(h.getUint8(4), h.getUint8(5), h.getUint8(6), h.getUint8(7));
+    if (size === 1 && h.byteLength >= 16) size = Number(h.getBigUint64(8)); else if (size === 0) size = file.size - off;
+    if (size < 8) break;
+    if (type === "moov") { if (size < 8e7) moov = await file.slice(off, off + size).arrayBuffer(); break; }
+    off += size;
+  }
+  if (!moov) return {};
+  const u = new Uint8Array(moov), txt = new TextDecoder("latin1").decode(u), out = {};
+  const ad = txt.match(/(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(Z|[+-]\d\d:?\d\d)?/);
+  if (ad && +ad[1] > 1990) { const t = new Date(ad[0].replace(/([+-]\d\d)(\d\d)$/, "$1:$2")).getTime(); if (isFinite(t)) out.date = t; }
+  if (!out.date) {
+    const i = txt.indexOf("mvhd");
+    if (i > 0 && i + 16 < u.length) {
+      const dv = new DataView(moov), sec = u[i + 4] === 1 ? Number(dv.getBigUint64(i + 8)) : dv.getUint32(i + 8);
+      const ms = (sec - 2082844800) * 1000;
+      if (sec > 0 && new Date(ms).getFullYear() > 1990) out.date = ms;
+    }
+  }
+  const g = txt.match(/([+-]\d{1,2}\.\d{2,})([+-]\d{1,3}\.\d{2,})(?:[+-]\d+(?:\.\d+)?)?\//);
+  if (g) { const lat = +g[1], lng = +g[2]; if ((lat || lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) Object.assign(out, { lat, lng }); }
+  return out;
+}
+// 썸네일: 짧은 변 320px JPEG. 영상은 1초 무렵 한 장면
+async function makeThumb(file, kind){
+  let src, w, h, done = () => {}, dur = null;
+  try {
+    if (kind === "image") { src = await createImageBitmap(file); w = src.width; h = src.height; done = () => src.close(); }
+    else {
+      const v = document.createElement("video"), url = URL.createObjectURL(file);
+      done = () => { v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); };
+      v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+      await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = rej; setTimeout(rej, 8000); });
+      dur = v.duration;
+      v.currentTime = Math.min(1, (v.duration || 3) / 3);
+      await new Promise((res, rej) => { v.onseeked = res; setTimeout(rej, 5000); });
+      src = v; w = v.videoWidth; h = v.videoHeight;
+    }
+    if (!w || !h) throw 0;
+    const sc = Math.min(1, 320 / Math.min(w, h)), c = document.createElement("canvas");
+    c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+    c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", .8));
+    const fp = kind === "image" ? fingerprint(c) : null;
+    done(); return { blob, dur, fp, w, h };
+  } catch { done(); return dur ? { blob:null, dur } : null; }
+}
+// 중복 찾기용 지문: 모양(dHash 64비트) + 평균 색 + 선명도(라플라시안 분산)
+function fingerprint(c){
+  const g = (W, H) => { const t = document.createElement("canvas"); t.width = W; t.height = H;
+    const x = t.getContext("2d", { willReadFrequently:true }); x.drawImage(c, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data, out = new Float32Array(W * H), col = [0, 0, 0];
+    for (let i = 0; i < W * H; i++) { out[i] = d[i*4] * .299 + d[i*4+1] * .587 + d[i*4+2] * .114; col[0] += d[i*4]; col[1] += d[i*4+1]; col[2] += d[i*4+2]; }
+    return { px: out, col: col.map(v => v / (W * H)) }; };
+  const a = g(9, 8), hash = [0, 0];
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const b = y * 8 + x;
+    if (a.px[y * 9 + x] < a.px[y * 9 + x + 1]) hash[b >> 5] |= 1 << (b & 31); }
+  const S = 96, l = g(S, S).px; let sum = 0, sq = 0, n = 0;
+  for (let y = 1; y < S - 1; y++) for (let x = 1; x < S - 1; x++) {
+    const i = y * S + x, v = 4 * l[i] - l[i-1] - l[i+1] - l[i-S] - l[i+S]; sum += v; sq += v * v; n++; }
+  return { hash, col: a.col, sharp: sq / n - (sum / n) ** 2 };
+}
+const popc = x => { x -= x >>> 1 & 0x55555555; x = (x & 0x33333333) + (x >>> 2 & 0x33333333); return ((x + (x >>> 4) & 0xF0F0F0F) * 0x1010101) >>> 24; };
+// 같은 사진(복사본)·연속 사진을 묶어 가장 선명하고 큰 1장만 남긴다. 사용자가 되살린 사진(keep)은 건드리지 않음
+function dedupe(){
+  const its = R.items.filter(x => !x.removed && !x.existing && !x.keep);
+  const par = its.map((_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
+  for (let i = 0; i < its.length; i++) for (let j = i + 1; j < its.length; j++) {
+    const a = its[i], b = its[j]; let dup = false;
+    if (a.kind === "video" || b.kind === "video") dup = a.kind === b.kind && a.size === b.size && Math.abs((a.dur || 0) - (b.dur || 0)) < .1;
+    else if (a.fp && b.fp) {
+      const ham = popc(a.fp.hash[0] ^ b.fp.hash[0]) + popc(a.fp.hash[1] ^ b.fp.hash[1]);
+      const cd = Math.hypot(...a.fp.col.map((v, k) => v - b.fp.col[k]));
+      const dt = a.src === "meta" && b.src === "meta" ? Math.abs(a.date - b.date) : Infinity;
+      dup = (ham <= 4 && cd < 18) || (dt <= 15000 && ham <= 12 && cd < 35);
+    }
+    if (dup) par[find(j)] = find(i);
+  }
+  const groups = new Map();
+  its.forEach((it, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(it); });
+  const score = it => (it.fp ? it.fp.sharp * Math.log2(it.w * it.h || 2) : 0) + (it.lat != null ? 1e-3 : 0) + it.size * 1e-12;
+  let n = 0;
+  groups.forEach(g => { if (g.length < 2) return;
+    const best = g.reduce((m, x) => score(x) > score(m) ? x : m);
+    g.forEach(x => { if (x !== best) { x.removed = true; x.dup = true; n++; } }); });
+  return n;
+}
+const kindOf = f => /^video\//.test(f.type) || /\.(mp4|mov|m4v|webm|3gp)$/i.test(f.name) ? "video"
+  : /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(f.name) ? "image" : null;
+const isHeic = name => /\.hei[cf]$/i.test(name);
+async function analyze(file){
+  const kind = kindOf(file);
+  const it = { file, kind, name:file.name, size:file.size, date:null, src:"file", lat:null, lng:null, thumb:null, url:null };
+  try {
+    const m = kind === "image"
+      ? readExif(await file.slice(0, Math.min(file.size, isHeic(file.name) ? 2 << 20 : 512 << 10)).arrayBuffer())
+      : await readVideoMeta(file);
+    if (m.date) { it.date = m.date; it.src = "meta"; }
+    if (m.lat != null) { it.lat = m.lat; it.lng = m.lng; }
+  } catch {}
+  if (!it.date && file.lastModified) it.date = file.lastModified;
+  const t = await makeThumb(file, kind);
+  if (t?.blob) { it.thumb = t.blob; it.url = URL.createObjectURL(t.blob); }
+  if (t?.dur) it.dur = t.dur;
+  if (t?.fp) { it.fp = t.fp; it.w = t.w; it.h = t.h; }
+  return it;
+}
+
+// 지명: Nominatim(1초에 1번). 주소 → 지역·도시·여행지 이름
+let nomiLast = 0;
+async function nomi(url){
+  const at = Math.max(Date.now(), nomiLast + 1100); nomiLast = at;
+  if (at > Date.now()) await new Promise(r => setTimeout(r, at - Date.now()));
+  const res = await fetch(url); if (!res.ok) throw new Error(res.status);
+  return res.json();
+}
+function addrOf(g){
+  const a = g.address || {};
+  const region = a.state || a.province || a.region || a.city || a.county || a.state_district || "";
+  const city = [a.city, a.town, a.municipality, a.county, a.borough, a.city_district, a.village, a.suburb].find(x => x && x !== region) || "";
+  const t = g.addresstype || g.type;
+  let name = GEO_KIND(t) === "PLACE" && !/^(road|house|building|residential|postcode)$/.test(t) ? (g.name || "") : "";
+  if (!name) name = a.tourism || a.attraction || a.leisure || a.historic || a.amenity || "";
+  if (!name && /[가-힣]/.test(a.neighbourhood || a.quarter || "")) name = a.neighbourhood || a.quarter;   // 로마자 동네 이름은 쓰지 않음
+  const area = [a.city_district, a.borough, a.suburb, a.quarter].find(x => x && x !== city && x !== region && x !== name) || "";
+  return { region, city, name, area };
+}
+const revGeo = ll => nomi(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&addressdetails=1&accept-language=ko,en&lat=${ll[1]}&lon=${ll[0]}`)
+  .then(addrOf).catch(() => ({ region:"", city:"", name:"" }));
+const sameName = (a, b) => { a = normS(a); b = normS(b); return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 2 && (a.includes(b) || b.includes(a)))); };
+const countryAt = ll => features.find(f => d3.geoContains(f, ll));
+const km = (a, b) => d3.geoDistance(a, b) * 6371;
+function clusterPts(pts){
+  const cs = [];
+  for (const p of pts) {
+    const ll = [p.lng, p.lat]; let c = cs.find(c => km(c.ll, ll) < 25);
+    if (!c) cs.push(c = { items:[], sx:0, sy:0, ll });
+    c.items.push(p); c.sx += p.lng; c.sy += p.lat; c.ll = [c.sx / c.items.length, c.sy / c.items.length];
+  }
+  return cs.sort((a, b) => b.items.length - a.items.length);
+}
+const ymd = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+function fmtRange(a, b){
+  const f = s => s.replace(/-/g, ".");
+  if (!a && !b) return ""; if (!a || !b || a === b) return f(a || b);
+  return a.slice(0, 4) === b.slice(0, 4) ? `${f(a)} – ${f(b.slice(5))}` : `${f(a)} – ${f(b)}`;
+}
+
+// ---- 입력창 상태 ----
+const recEl = $("rec");
+let R = null, recPick = false;
+function openRec(target){   // target: 편집할 여행지 { country, region, city, i }
+  const { country, region, city } = target || view;
+  R = { mode: target ? "edit" : "new", target, items:[], clusters:[], touched:{}, busy:0, ll:null, cid:country?.id || null, geoFor:null };
+  document.body.classList.toggle("recEdit", !!target);
+  $("rTitle").textContent = target ? `편집 · ${city.places[target.i].name}` : "여행 기록하기";
+  ["rQ", "rName", "rNote", "rFrom", "rTo"].forEach(id => { $(id).value = ""; $(id).classList.remove("auto"); });
+  $("rRegion").value = region?.name || ""; $("rCity").value = city?.name || "";
+  $("rRegion").classList.remove("auto"); $("rCity").classList.remove("auto");
+  $("rQList").innerHTML = ""; $("rClist").innerHTML = ""; $("rSplit").checked = false; $("rSplitW").classList.remove("on");
+  setSt("visited"); recMsg(""); $("rSave").disabled = false;
+  if (target) {
+    const pl = city.places[target.i];
+    $("rName").value = pl.name; $("rNote").value = pl.note || ""; setSt(pl.status);
+    $("rFrom").value = pl.start || ""; $("rTo").value = pl.end || "";
+    R.touched = { name:1, note:1, st:1, from:!!pl.start, to:!!pl.end };
+    R.items = (pl.media || []).map(m => ({ id:m.id, fpath:m.p, ft:m.t, kind:m.k === "v" ? "video" : "image", name:m.n, date:m.d, src:m.s || "meta", lat:m.lat ?? null, lng:m.lng ?? null, memo:m.c || "", loc:m.l, existing:true }));
+    R.items.forEach(it => thumbURL(it.id).then(u => { it.url = u; drawGrid(); }));
+  }
+  drawHier(); drawGrid(); drawStat();
+  recEl.classList.add("show"); document.body.classList.add("rec");
+}
+function closeRec(){
+  recEl.classList.remove("show"); document.body.classList.remove("rec", "recEdit");
+  R?.items.forEach(it => { if (!it.existing && it.url) URL.revokeObjectURL(it.url); });
+  R = null; recPick = false;
+}
+const setSt = v => { $(v === "planned" ? "rsP" : "rsV").checked = true; };
+const recMsg = t => { $("rMsg").textContent = t; };
+function drawHier(){
+  const t = R.target, rc = R.cid && findCountry(R.cid), f = R.cid && byId.get(R.cid);
+  const cname = rc?.name || (f && (koCountry(f.properties.name) || f.properties.name)) || "";
+  const iso = R.cid && isoOf(R.cid), flag = iso ? `<img src="https://flagcdn.com/w40/${iso}.png" alt="">` : "";
+  $("rHier").innerHTML = t ? `${flag}<b>${esc(t.country.name)}</b> › ${esc(t.region.name)} › ${esc(t.city.name)}`
+    : cname ? `${flag}<b>${esc(cname)}</b>${R.ll ? " · 위치 확인됨" : ""}` : "나라 미정 · 장소를 찾거나 사진을 넣어 주세요";
+}
+function drawGrid(){
+  if (!R) return;
+  const its = R.items.filter(x => !x.removed).sort((a, b) => (a.date || 0) - (b.date || 0));
+  $("rGrid").innerHTML = its.map(it => `<li data-k="${R.items.indexOf(it)}">
+    ${it.url ? `<img src="${it.url}" alt="">` : `<span class="ph">${it.kind === "video" ? "VIDEO" : isHeic(it.name) ? "HEIC" : "IMAGE"}</span>`}
+    <span class="bd">${it.kind === "video" ? `<i>▶${it.dur ? " " + Math.floor(it.dur / 60) + ":" + String(Math.round(it.dur % 60)).padStart(2, "0") : ""}</i>` : ""}${it.lat != null ? `<i class="g">GPS</i>` : ""}</span>
+    <button class="rm" title="빼기">×</button></li>`).join("");
+}
+function drawStat(extra){
+  const its = R.items.filter(x => !x.removed);
+  if (!its.length) return $("rStat").innerHTML = extra || "";
+  const nv = its.filter(x => x.kind === "video").length, g = its.filter(x => x.lat != null).length, m = its.filter(x => x.src === "meta").length;
+  const dn = R.items.filter(x => x.dup && x.removed).length;
+  $("rStat").innerHTML = `사진 <em>${its.length - nv}</em> · 영상 <em>${nv}</em> &nbsp;|&nbsp; 위치 정보 <em>${g}</em>개 · 찍은 날짜 <em>${m}</em>개`
+    + (dn ? `<br>같은 사진·연속 사진 <em>${dn}</em>장은 빼고 가장 선명한 1장씩만 남겼어요 <button type="button" class="lnk" id="rDupBack">다시 넣기</button>` : "")
+    + (extra ? `<br>${extra}` : "");
+}
+const fill = (id, v) => { if (v == null || R.touched[id.slice(1).toLowerCase()]) return; $(id).value = v; $(id).classList.toggle("auto", !!v); };
+
+// 사진에서 읽은 정보로 비어 있는 칸 채우기
+async function autoFill(){
+  if (!R) return;
+  const its = R.items.filter(x => !x.removed), meta = its.filter(x => x.src === "meta");
+  const ds = (meta.length ? meta : its).map(x => x.date).filter(Boolean);
+  if (ds.length) { fill("rFrom", ymd(Math.min(...ds))); fill("rTo", ymd(Math.max(...ds))); }
+  if (its.length && !R.touched.st) setSt("visited");
+  R.clusters = clusterPts(its.filter(x => x.lat != null));
+  const multi = R.mode === "new" && R.clusters.length > 1;
+  $("rSplitW").classList.toggle("on", multi); $("rSplitN").textContent = R.clusters.length;
+  if (!multi) { $("rSplit").checked = false; $("rClist").innerHTML = ""; }
+  drawStat(!meta.length && its.length ? "파일 속 날짜가 없어 파일을 고친 날짜로 기간을 넣었어요" : "");
+  const c = R.clusters[0];
+  if (!c) return;
+  if (R.mode === "edit") return;
+  if (R.touched.loc || (R.geoFor && km(R.geoFor, c.ll) < 2)) return;
+  R.geoFor = c.ll; recMsg("사진 위치로 장소를 찾는 중…");
+  const a = await revGeo(c.ll); if (!R) return;
+  setLoc(c.ll, a, false); recMsg("");
+}
+// 위치 정하기: 좌표로 나라를 찾고, 이미 기록한 지역·도시면 그 이름을 그대로 쓴다
+function setLoc(ll, a, force){
+  const f = countryAt(ll);
+  R.ll = ll; R.cid = f ? pad3(f.id) : null;
+  if (force) ["region", "city", "name"].forEach(k => delete R.touched[k]);
+  const rc = R.cid && findCountry(R.cid);
+  const r = rc?.regions.find(r => sameName(r.name, a.region));
+  const c = r?.cities.find(c => sameName(c.name, a.city));
+  fill("rRegion", r?.name || a.region); fill("rCity", c?.name || a.city); fill("rName", a.name || "");
+  drawHier();
+}
+async function addFiles(list){
+  if (!R) return;
+  const fs = [...list].filter(f => f && kindOf(f) && !R.items.some(x => !x.removed && x.name === f.name && x.size === f.size));
+  if (!fs.length) return recMsg(list.length ? "추가할 사진·영상 파일이 없어요" : "");
+  R.busy++; $("rSave").disabled = true;
+  let n = 0; const q = fs.slice(), me = R;
+  const worker = async () => { while (q.length && R === me) { const it = await analyze(q.shift()); if (R !== me) return; me.items.push(it); n++;
+    recMsg(`파일 정보 읽는 중 ${n} / ${fs.length}`); if (n % 4 === 0 || n === fs.length) { drawGrid(); drawStat(); } } };
+  await Promise.all([worker(), worker(), worker()]);
+  if (R !== me) return;
+  R.busy--; $("rSave").disabled = R.busy > 0; recMsg(""); dedupe(); drawGrid(); drawStat(); autoFill();
+}
+async function filesFromDrop(dt){
+  const entries = [...dt.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.length) return [...dt.files];
+  const out = [];
+  const walk = async e => {
+    if (e.isFile) out.push(await new Promise((res, rej) => e.file(res, rej)).catch(() => null));
+    else if (e.isDirectory) { const rd = e.createReader(); let b;
+      do { b = await new Promise((res, rej) => rd.readEntries(res, rej)).catch(() => []); for (const x of b) await walk(x); } while (b.length); }
+  };
+  for (const e of entries) await walk(e);
+  return out;
+}
+
+// 장소별로 나눠 저장할 때: 묶음마다 지명을 찾는다
+async function splitGroups(its){
+  const cs = R.clusters.slice(0, 12), noGps = its.filter(x => x.lat == null);
+  const extra = R.clusters.slice(12).flatMap(c => c.items);
+  const groups = [];
+  for (let i = 0; i < cs.length; i++) {
+    recMsg(`장소 이름 찾는 중 ${i + 1} / ${cs.length}`);
+    const a = await revGeo(cs[i].ll), f = countryAt(cs[i].ll), cid = f ? pad3(f.id) : null, rc = cid && findCountry(cid);
+    const r = rc?.regions.find(r => sameName(r.name, a.region)), c = r?.cities.find(c => sameName(c.name, a.city));
+    groups.push({ ll:cs[i].ll, cid, region:r?.name || a.region, city:c?.name || a.city, name:a.name,
+      items: i ? cs[i].items : [...cs[i].items, ...extra, ...noGps] });
+  }
+  return groups;
+}
+function mediaMeta(it, id){ const m = { id, k: it.kind === "video" ? "v" : "i", n: it.name, s: it.src }; if (typeof it.fpath === "string") m.p = it.fpath; if (it.ft) m.t = it.ft; /* fp는 중복 찾기용 지문이라 경로와 다른 칸 */ if (it.memo) m.c = it.memo; if (it.loc) m.l = it.loc; if (it.date) m.d = it.date; if (it.lat != null) { m.lat = +it.lat.toFixed(6); m.lng = +it.lng.toFixed(6); } return m; }
+async function storeItems(its, label){
+  const out = [];
+  for (let i = 0; i < its.length; i++) {
+    const it = its[i];
+    if (it.existing) { out.push(mediaMeta(it, it.id)); continue; }
+    recMsg(`${label}저장 중 ${i + 1} / ${its.length}`);
+    const id = "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    await mPut({ id, blob: it.file, thumb: it.thumb, kind: it.kind, name: it.name, type: it.file.type });
+    if (it.url) thumbCache.set(id, Promise.resolve(it.url));
+    it.url = null;   // 썸네일 URL은 캐시가 이어서 씀
+    out.push(mediaMeta(it, id));
+  }
+  return out.sort((a, b) => (a.d || 0) - (b.d || 0));
+}
+function rangeOf(items){
+  const meta = items.filter(x => x.src === "meta"), ds = (meta.length ? meta : items).map(x => x.date).filter(Boolean);
+  return ds.length ? [ymd(Math.min(...ds)), ymd(Math.max(...ds))] : ["", ""];
+}
+async function saveRec(){
+  if (!R || R.busy) return;
+  const its = R.items.filter(x => !x.removed), status = $("rsP").checked ? "planned" : "visited", note = $("rNote").value.trim();
+  const from = $("rFrom").value, to = $("rTo").value || from;
+  $("rSave").disabled = true;
+  try {
+    navigator.storage?.persist?.();
+    if (R.mode === "edit") {
+      const { country, region, city, i } = R.target, pl = city.places[i];
+      const media = await storeItems(its, "");
+      const removed = R.items.filter(x => x.removed && x.existing).map(x => x.id);
+      await mDel(removed); removed.forEach(id => thumbCache.delete(id));
+      Object.assign(pl, { name: $("rName").value.trim() || pl.name, note, status, media });
+      if (from) Object.assign(pl, { start: from, end: to, date: fmtRange(from, to) });
+      if (!hasLL(pl) && R.clusters[0]) [pl.lng, pl.lat] = R.clusters[0].ll;
+      if (!media.length) delete pl.media;
+      save(); closeRec(); render(false); setTimeout(() => focusPlace(i), 60);
+      toast("기록을 고쳤어요"); splitGolfAll([city]);
+      return;
+    }
+    const split = $("rSplit").checked && R.clusters.length > 1;
+    const groups = split ? await splitGroups(its)
+      : [{ ll: R.ll, cid: R.cid, region: $("rRegion").value.trim(), city: $("rCity").value.trim(), name: $("rName").value.trim(), items: its }];
+    if (groups.some(g => !g.cid)) { $("rSave").disabled = false; return recMsg("나라를 알 수 없어요 · 장소를 찾거나 지도에서 찍어 주세요"); }
+    let last = null; const touched = [];
+    for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi], [lng, lat] = g.ll || [];
+      const regionName = g.region || g.city || "기타", cityName = g.city || regionName;
+      const media = await storeItems(g.items, groups.length > 1 ? `${gi + 1}번째 장소 · ` : "");
+      let country = findCountry(g.cid);
+      if (!country) { const f = byId.get(g.cid); country = { id: g.cid, name: koCountry(f?.properties.name) || f?.properties.name || g.cid, status, regions: [] }; DB.countries.push(country); }
+      let region = country.regions.find(r => sameName(r.name, regionName));
+      if (!region) country.regions.push(region = { name: regionName, lng, lat, status, cities: [] });
+      let city = region.cities.find(c => sameName(c.name, cityName));
+      if (!city) region.cities.push(city = { name: cityName, lng, lat, status, places: [] });
+      const [s, e] = split ? rangeOf(g.items) : [from, to];
+      const pl = { name: g.name || cityName, status, note, date: fmtRange(s, e) };
+      if (s) Object.assign(pl, { start: s, end: e });
+      if (g.ll) Object.assign(pl, { lng, lat });
+      if (media.length) pl.media = media;
+      city.places.push(pl); touched.push(city);
+      last = { country, region, city, i: city.places.length - 1 };
+    }
+    save(); closeRec();
+    toast(groups.length > 1 ? `${groups.length}곳으로 나눠 기록했어요` : "기록을 저장했어요");
+    if (view.country) render(false);
+    enterCountry({ country: last.country, region: last.region, city: last.city }, last.i, null, ++searchRun);
+    splitGolfAll(touched);
+  } catch (err) {
+    console.error(err); $("rSave").disabled = false;
+    recMsg(err?.name === "QuotaExceededError" ? "브라우저 저장 공간이 부족해요" : "저장하지 못했어요 · " + (err?.message || err));
+  }
+}
+
+// ---- 입력창 이벤트 ----
+$("addBtn").onclick = () => { if (adding) return stopAdding(); recEl.classList.contains("show") ? closeRec() : openRec(); };
+$("rClose").onclick = $("rCancel").onclick = closeRec;
+recEl.addEventListener("mousedown", e => { if (e.target === recEl) closeRec(); });
+$("rSave").onclick = saveRec;
+$("rFiles").onclick = () => $("rInF").click();
+$("rFolder").onclick = () => $("rInD").click();
+["rInF", "rInD"].forEach(id => $(id).onchange = e => { addFiles(e.target.files); e.target.value = ""; });
+const drop = $("rDrop");
+["dragenter", "dragover"].forEach(t => recEl.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+recEl.addEventListener("dragleave", e => { if (!recEl.contains(e.relatedTarget)) drop.classList.remove("over"); });
+recEl.addEventListener("drop", async e => { e.preventDefault(); drop.classList.remove("over"); addFiles(await filesFromDrop(e.dataTransfer)); });
+$("rGrid").addEventListener("click", e => {
+  const li = e.target.closest("li"); if (!li) return;
+  const it = R.items[+li.dataset.k];
+  if (e.target.closest(".rm")) { it.removed = true; drawGrid(); drawStat(); autoFill(); return; }
+  const list = R.items.filter(x => !x.removed).sort((a, b) => (a.date || 0) - (b.date || 0));
+  openLB(list.map(x => ({ ...(x.existing ? { id:x.id } : { file:x.file }), k:x.kind[0], n:x.name, d:x.date, c:x.memo || "", l:x.loc, lat:x.lat, lng:x.lng, ref:x })), list.indexOf(it),
+    [$("rName").value.trim(), $("rCity").value.trim() || $("rRegion").value.trim()].filter((v, k, a) => v && a.indexOf(v) === k).join(", "));
+});
+const touchMap = { rRegion:"region", rCity:"city", rName:"name", rFrom:"from", rTo:"to", rNote:"note" };
+Object.entries(touchMap).forEach(([id, k]) => $(id).addEventListener("input", () => { R.touched[k] = 1; $(id).classList.remove("auto"); if (k === "region" || k === "city") R.touched.loc = 1; }));
+["rsV", "rsP"].forEach(id => $(id).addEventListener("change", () => R.touched.st = 1));
+recEl.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Escape") { if (lbEl.classList.contains("show")) return; closeRec(); } });
+async function recSearch(){
+  const q = $("rQ").value.trim(); if (!q) return;
+  $("rQList").innerHTML = `<li>찾는 중…</li>`;
+  try {
+    const rs = await nomi("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&addressdetails=1&accept-language=ko,en&q=" + encodeURIComponent(q));
+    if (!R) return;
+    if (!rs.length) return $("rQList").innerHTML = `<li>찾는 곳이 없어요</li>`;
+    $("rQList").innerHTML = rs.map((g, i) => `<li data-i="${i}">${esc(g.name || g.display_name.split(",")[0])}<small>${esc(g.display_name.split(",").slice(1, 4).join(" ·"))}</small></li>`).join("");
+    $("rQList").onclick = e => {
+      const li = e.target.closest("li[data-i]"); if (!li) return;
+      const g = rs[+li.dataset.i]; $("rQList").innerHTML = ""; $("rQ").value = g.name || "";
+      R.touched.loc = 1; setLoc([+g.lon, +g.lat], addrOf(g), true);
+      if (!$("rName").value && g.name) fill("rName", g.name);
+    };
+  } catch { $("rQList").innerHTML = `<li>지금은 찾을 수 없어요 · 잠시 뒤 다시 해 주세요</li>`; }
+}
+$("rQGo").onclick = recSearch;
+$("rStat").addEventListener("click", e => {
+  if (e.target.id !== "rDupBack") return;
+  R.items.forEach(x => { if (x.dup) { x.removed = false; x.dup = false; x.keep = true; } });
+  drawGrid(); drawStat(); autoFill();
+});
+$("rQ").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); recSearch(); } });
+// 지도에서 찍기: 입력창을 잠시 숨기고 클릭한 곳의 좌표를 받는다
+$("rMap").onclick = () => { recPick = true; recEl.classList.remove("show"); toast("기록할 위치를 지도에서 클릭하세요 · ESC 취소", 0); };
+async function recPicked(ll){
+  recPick = false; $("toast").classList.remove("show");
+  if (!ll || !R) return;
+  recEl.classList.add("show"); R.touched.loc = 1; recMsg("장소를 찾는 중…");
+  const a = await revGeo(ll); if (!R) return;
+  setLoc(ll, a, true); recMsg("");
+}
+function cancelPick(){ recPick = false; $("toast").classList.remove("show"); if (R) recEl.classList.add("show"); }
+
+// ---- 사진·영상 크게 보기 ----
+const lbEl = $("lb"); let LB = null, lbURL = null;
+function openLB(list, j, place){ LB = { list, j: Math.max(0, j), place: place || "" }; lbEl.classList.add("show"); showLB(); }
+function closeLB(){ lbEl.querySelectorAll(":scope>.vbox").forEach(b => b.remove()); lbEl.classList.remove("grid"); if (memoT) { clearTimeout(memoT); memoT = 0; save(); } lbMemo.blur(); lbEl.classList.remove("show"); lbEl.querySelector(".stage").innerHTML = ""; if (lbURL) URL.revokeObjectURL(lbURL); lbURL = null; LB = null; }
+// 넘김 모션 4가지 (dir: 1 = 다음, -1 = 이전). 고른 것은 브라우저에 기억
+const FX = {
+  cube: d => ({   // 정육면체를 돌리듯: 두 사진이 맞닿은 모서리를 축으로 90° 회전
+    inO: d > 0 ? "0% 50%" : "100% 50%", outO: d > 0 ? "100% 50%" : "0% 50%",
+    // 새 사진은 밝기를 바꾸지 않는다 (어둡게 시작해 밝아지면 끝에서 번쩍여 보임)
+    inK: [{ transform:`translateX(${d * 100}%) rotateY(${d * 90}deg)` }, { transform:"none" }],
+    // 나가는 사진도 밝기 필터를 쓰지 않는다 (필터가 걸리는 첫 순간 다시 그려지며 번쩍임) · 대신 살짝 투명해지며 돌아 나감
+    outK: [{ transform:"none", opacity:1 }, { transform:`translateX(${-d * 100}%) rotateY(${-d * 90}deg)`, opacity:.35 }],
+    inT: { duration:900, easing:"cubic-bezier(.65,0,.25,1)" }, outT: { duration:900, easing:"cubic-bezier(.65,0,.25,1)" } }),
+  card: d => ({   // 새 사진이 카드처럼 기울어져 날아와 덮고, 이전 사진은 뒤로 가라앉음
+    inK: [{ transform:`translateX(${d * 110}vw) rotate(${d * 12}deg) scale(.9)`, opacity:1 }, { transform:"none", opacity:1 }],
+    outK: [{ transform:"none", filter:"brightness(1)", opacity:1 }, { transform:"scale(.78)", filter:"brightness(.3)", opacity:0 }],
+    inT: { duration:850, easing:"cubic-bezier(.16,1,.3,1)" }, outT: { duration:700, easing:"cubic-bezier(.4,0,.6,1)" } }),
+  slide: d => ({  // 영화 필름처럼 화면 전체를 가로질러 밀어냄 (앞뒤 속도 차로 깊이감)
+    inK: [{ transform:`translateX(${d * 100}vw) scale(.92)` }, { transform:`translateX(${d * 6}vw) scale(.98)`, offset:.75 }, { transform:"none" }],
+    outK: [{ transform:"none", opacity:1 }, { transform:`translateX(${-d * 45}vw) scale(.82)`, opacity:0 }],
+    inT: { duration:950, easing:"cubic-bezier(.7,0,.2,1)" }, outT: { duration:800, easing:"cubic-bezier(.7,0,.3,1)" } }),
+  zoom: d => ({   // 이전 사진을 뚫고 지나가듯 확대되며 사라지고, 새 사진이 멀리서 다가옴
+    inK: [{ transform:`scale(.6) rotate(${d * -4}deg)`, opacity:0, filter:"blur(12px)" }, { transform:"none", opacity:1, filter:"blur(0)" }],
+    outK: [{ transform:"none", opacity:1, filter:"blur(0)" }, { transform:`scale(1.6) rotate(${d * 4}deg)`, opacity:0, filter:"blur(16px)" }],
+    inT: { duration:900, easing:"cubic-bezier(.16,1,.3,1)" }, outT: { duration:650, easing:"cubic-bezier(.5,0,.9,.5)" } }),
+};
+const lbFx = "cube";   // 확정: 큐브 (다른 모션은 바꿀 때를 위해 남겨 둠)
+// 넘김 모션: 새 사진은 넘기는 쪽에서 살짝 크게·흐리게 들어와 또렷해지고, 이전 사진은 반대쪽으로 작아지며 사라진다
+async function showLB(dir = 0){
+  lbEl.querySelectorAll(":scope>.vbox.max").forEach(b => { b.querySelector("video")?.pause(); vMax(b, false); });
+  const m = LB.list[LB.j], stage = lbEl.querySelector(".stage"), me = LB;
+  $("lbCapT").textContent = `${LB.j + 1} / ${LB.list.length}${m.d ? " · " + ymd(m.d).replace(/-/g, ".") : ""} · ${m.n || ""}`;
+  lbEl.querySelectorAll(".nav").forEach(b => b.style.visibility = LB.list.length > 1 ? "visible" : "hidden");
+  lbMemo.value = m.c || ""; lbMemo.classList.remove("saved"); lbMemo.readOnly = VIEW; lbMemo.hidden = VIEW && !m.c;
+  drawHead(m);
+  if (dir) [[".head", "translateX(-50%)"], [".cap", ""]].forEach(([sel, base]) => lbEl.querySelector(sel).animate(
+    [{ opacity:0, transform:`${base} translateX(${dir * 18}px)` }, { opacity:1, transform:base || "none" }],
+    { duration:450, easing:"cubic-bezier(.2,.8,.2,1)" }));
+  const live = [...stage.children].filter(el => !el.dataset.out);
+  if (!live.length) stage.innerHTML = `<p>불러오는 중…</p>`;
+  const blob = m.file || (await mGet(m.id).catch(() => null))?.blob;
+  const path = !blob && m.id ? mediaFiles(m.id).p : null;   // 브라우저에 없으면 여행기록 폴더의 원본 파일
+  if (LB !== me || me.list[me.j] !== m) return;
+  let el, url = null;
+  if (path && !(m.k === "i" && isHeic(m.n || ""))) {
+    url = path;
+    if (m.k === "v") el = videoBox(url);
+    else { el = Object.assign(document.createElement("img"), { src:url, alt:"" }); await el.decode().catch(() => {}); }
+  }
+  else if (!blob) el = Object.assign(document.createElement("p"), { textContent: VIEW && m.k === "v" ? "영상은 용량이 커서 공유 사이트에는 올리지 않았어요" : "파일을 찾을 수 없어요" });
+  else if (m.k === "i" && isHeic(m.n || "")) el = Object.assign(document.createElement("p"), { textContent:"HEIC 사진은 이 브라우저에서 바로 볼 수 없어요 (저장은 되어 있어요)" });
+  else {
+    url = URL.createObjectURL(blob);
+    if (m.k === "v") el = videoBox(url);
+    else { el = Object.assign(document.createElement("img"), { src:url, alt:"" }); await el.decode().catch(() => {}); }
+  }
+  if (LB !== me || me.list[me.j] !== m) { if (url) URL.revokeObjectURL(url); return; }
+  const prevURL = lbURL; lbURL = url;
+  const olds = [...stage.children].filter(x => !x.dataset.out);
+  stage.appendChild(el);
+  if (el.tagName === "IMG") el.draggable = false;
+  zReset(el.tagName === "IMG" ? el : null);
+  const fx = dir && FX[lbFx](dir);
+  if (fx) { el.classList.add("fx"); el.style.transformOrigin = fx.inO || "";
+    // 끝나자마자 별도 레이어를 풀면 그 순간 다시 그려지며 깜빡이므로, 화면이 멈춘 뒤 잠시 있다가 푼다
+    el.animate(fx.inK, fx.inT).onfinish = () => setTimeout(() => { el.style.transformOrigin = ""; el.classList.remove("fx"); }, 400); }
+  olds.forEach(o => {
+    o.dataset.out = 1; o.pause?.(); o.querySelector?.("video")?.pause();
+    const gone = () => { o.remove(); if (prevURL) URL.revokeObjectURL(prevURL); };
+    if (!fx || o.tagName === "P") return gone();
+    const cur = o.style.transform;   // 확대해 둔 사진은 그 상태에서 돌아 나가도록
+    o.classList.add("fx"); o.style.transformOrigin = fx.outO || ""; o.style.transition = "none";
+    const k = cur ? fx.outK.map((f, i) => i === 0 ? { ...f, transform: cur } : { ...f, transform: `${cur} ${f.transform}` }) : fx.outK;
+    o.animate(k, { ...fx.outT, fill:"forwards" }).onfinish = gone;
+  });
+  if (!olds.length && prevURL) URL.revokeObjectURL(prevURL);
+}
+/* 동영상: 기본 전체화면 버튼은 일부 브라우저(앱 안 미리보기 등)에서 동작하지 않아 숨기고,
+   직접 만든 확대 버튼으로 전체화면 → 안 되면 창 전체 크기로 키운다. 더블클릭·Esc도 지원 */
+function videoBox(url){
+  const box = document.createElement("div"); box.className = "vbox";
+  const v = Object.assign(document.createElement("video"), { src:url, controls:true, autoplay:true, playsInline:true });
+  v.setAttribute("controlslist", "nofullscreen"); v.disablePictureInPicture = true;
+  const b = document.createElement("button"); b.className = "vfs"; b.title = "크게 보기";
+  b.innerHTML = `<svg viewBox="0 0 16 16"><path class="o" d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/><path class="i" d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>`;
+  b.onclick = e => { e.stopPropagation(); toggleVFull(box); };
+  v.addEventListener("dblclick", e => { e.stopPropagation(); toggleVFull(box); });
+  box.append(v, b);
+  return box;
+}
+// 창 전체 모드: 3D 무대(.stage) 안에서는 화면 기준으로 못 커져서, 잠시 라이트박스 바로 아래로 옮긴다
+function vMax(box, on){
+  if (on) { box._home = box.parentNode; box._next = box.nextSibling; lbEl.appendChild(box); box.classList.add("max"); }
+  else { box.classList.remove("max"); if (box._home?.isConnected) box._home.insertBefore(box, box._next?.parentNode === box._home ? box._next : null); else box.remove(); }
+}
+async function toggleVFull(box){
+  if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
+  if (box.classList.contains("max")) return vMax(box, false);
+  // 전체화면 요청이 끝나지 않고 멈춰 버리는 환경도 있어 0.5초만 기다린다
+  try { await Promise.race([box.requestFullscreen(), new Promise(r => setTimeout(r, 500))]); } catch {}
+  if (document.fullscreenElement !== box) vMax(box, true);   // 전체화면이 막힌 환경: 창 전체로
+}
+document.addEventListener("fullscreenchange", () => document.querySelectorAll(".vbox").forEach(b => b.classList.toggle("fs", document.fullscreenElement === b)));
+addEventListener("keydown", e => {   // 창 전체로 키운 상태에서 Esc는 원래 크기로만
+  const mx = document.querySelector(".vbox.max"); if (!mx || e.key !== "Escape") return;
+  e.stopImmediatePropagation(); vMax(mx, false);
+}, true);
+// 위쪽 제목: 위치 / 날짜·시각. 사진에 GPS가 있으면 그 자리의 지명을 한 번 찾아 저장해 둔다
+const locCache = new Map();
+function drawHead(m){
+  const d = m.d ? new Date(m.d) : null;
+  $("lbDate").textContent = d ? `${ymd(m.d).replace(/-/g, ".")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
+  $("lbLoc").textContent = m.l || LB.place;
+  if (m.l || m.lat == null) return;
+  const key = `${m.lat.toFixed(3)},${m.lng.toFixed(3)}`, me = LB;
+  if (!locCache.has(key)) locCache.set(key, revGeo([m.lng, m.lat]).then(a => [a.name, a.area, a.city || a.region].filter((v, k, x) => v && x.indexOf(v) === k).join(", ")));
+  locCache.get(key).then(loc => {
+    if (!loc) return;
+    m.l = loc; if (m.ref) m.ref.loc = loc; else save();
+    if (LB === me && LB.list[LB.j] === m) $("lbLoc").textContent = loc;
+  });
+}
+// 사진별 메모: 저장된 기록이면 바로 저장, 입력창 안의 사진이면 저장할 때 함께 들어감
+const lbMemo = $("lbMemo"); let memoT;
+lbMemo.addEventListener("input", () => {
+  if (!LB) return;
+  const m = LB.list[LB.j], v = lbMemo.value.trim();
+  if (m.ref) { m.c = v; m.ref.memo = v; return; }
+  if (v) m.c = v; else delete m.c;
+  clearTimeout(memoT); memoT = setTimeout(() => { save(); lbMemo.classList.add("saved"); setTimeout(() => lbMemo.classList.remove("saved"), 900); }, 400);
+});
+lbMemo.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); lbMemo.blur(); } });
+// 확대·이동: 휠 = 마우스 위치를 기준으로 확대(1~6배), 드래그 = 확대한 사진 옮기기, 더블클릭 = 2.5배 ↔ 원래
+// 확대하지 않은 상태에서 옆으로 끌면 이전·다음 사진으로 넘김
+const Z = { k:1, x:0, y:0, el:null, drag:null };
+// 폰: 사진을 옆으로 밀어 넘기기 (확대 중이거나 전체 목록일 때는 안 함)
+let swX = null, swY = 0;
+lbEl.addEventListener("touchstart", e => {
+  swX = e.touches.length === 1 && Z.k <= 1 && !lbEl.classList.contains("grid") ? e.touches[0].clientX : null;
+  if (swX != null) swY = e.touches[0].clientY;
+}, { passive:true });
+lbEl.addEventListener("touchend", e => {
+  if (swX == null || !LB) return;
+  const t = e.changedTouches[0], dx = t.clientX - swX, dy = t.clientY - swY; swX = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) lbStep(dx < 0 ? 1 : -1);
+}, { passive:true });
+function zApply(anim){
+  const el = Z.el; if (!el) return;
+  el.style.transition = anim ? "transform .24s cubic-bezier(.2,.8,.2,1)" : "none";
+  el.style.transform = Z.k === 1 && !Z.x && !Z.y ? "" : `translate(${Z.x}px,${Z.y}px) scale(${Z.k})`;
+  el.style.cursor = Z.k > 1 ? (Z.drag ? "grabbing" : "grab") : "zoom-in";
+}
+function zReset(el){ Z.k = 1; Z.x = Z.y = 0; Z.drag = null; Z.el = el; zApply(false); }
+function zClamp(){
+  if (Z.k <= 1) { Z.k = 1; Z.x = Z.y = 0; return; }
+  const mx = Math.max(0, (Z.el.offsetWidth * Z.k - innerWidth) / 2 + 80), my = Math.max(0, (Z.el.offsetHeight * Z.k - innerHeight) / 2 + 80);
+  Z.x = clamp(Z.x, -mx, mx); Z.y = clamp(Z.y, -my, my);
+}
+function zTo(k, sx, sy){
+  const r = lbEl.querySelector(".stage").getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  k = clamp(k, 1, 6);
+  const lx = (sx - cx - Z.x) / Z.k, ly = (sy - cy - Z.y) / Z.k;   // 마우스 아래 점이 그대로 있도록
+  Z.x = sx - cx - lx * k; Z.y = sy - cy - ly * k; Z.k = k;
+  zClamp(); zApply(true);
+}
+lbEl.addEventListener("wheel", e => {
+  if (!Z.el || !LB || lbEl.classList.contains("grid")) return;
+  e.preventDefault();
+  zTo(Z.k * Math.exp(-e.deltaY * (e.deltaMode ? .05 : .0025)), e.clientX, e.clientY);
+}, { passive:false });
+lbEl.addEventListener("mousedown", e => {
+  if (!Z.el || e.target !== Z.el || e.button !== 0) return;
+  e.preventDefault();
+  Z.drag = { sx:e.clientX, sy:e.clientY, x0:Z.x, y0:Z.y, k1: Z.k === 1 }; zApply(false);
+});
+addEventListener("mousemove", e => {
+  const d = Z.drag; if (!d) return;
+  const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+  if (d.k1) { Z.el.style.transition = "none"; Z.el.style.transform = `translateX(${dx * .35}px)`; return; }
+  Z.x = d.x0 + dx; Z.y = d.y0 + dy; zClamp(); zApply(false);
+});
+addEventListener("mouseup", e => {
+  const d = Z.drag; if (!d) return;
+  Z.drag = null;
+  const dx = e.clientX - d.sx;
+  if (d.k1) { if (Math.abs(dx) > 80 && LB?.list.length > 1) return lbStep(dx < 0 ? 1 : -1); zApply(true); return; }
+  zApply(false);
+});
+lbEl.addEventListener("dblclick", e => {
+  if (!Z.el || e.target !== Z.el) return;
+  Z.k > 1 ? zTo(1, e.clientX, e.clientY) : zTo(2.5, e.clientX, e.clientY);
+});
+// 전체 사진 목록: 사진 비율 그대로 줄을 맞춰 늘어놓고(40장씩), 고르면 그 사진으로 돌아간다
+const galEl = $("lbGal"), galWrap = $("galWrap"); let GAL = null;
+const galThumb = m => m.ref ? Promise.resolve(m.ref.url || null) : m.id ? thumbURL(m.id) : Promise.resolve(null);
+const ratioOf = u => u ? new Promise(r => { const im = new Image(); im.onload = () => r(im.naturalWidth / im.naturalHeight || 1.5); im.onerror = () => r(1.5); im.src = u; }) : Promise.resolve(1.5);
+async function openGal(){
+  if (!LB) return;
+  lbMemo.blur(); lbEl.classList.add("grid");
+  $("galSub").innerHTML = `지금 보고 있는 곳은<br>${esc(LB.place || "이 여행지")}의 기록입니다`;
+  $("galCount").textContent = `사진 ${LB.list.length}장`;
+  galWrap.innerHTML = ""; galEl.scrollTop = 0; GAL = { me: LB, shown: 0 };
+  do await galMore(); while (GAL && GAL.shown <= LB.j && GAL.shown < LB.list.length);
+  galWrap.querySelector(".on")?.scrollIntoView({ block: "center" });
+}
+async function galMore(){
+  const g = GAL; if (!g) return;
+  const part = g.me.list.slice(g.shown, g.shown + 40), base = g.shown;
+  g.shown += part.length;
+  $("galMore").textContent = "불러오는 중…";
+  const urls = await Promise.all(part.map(galThumb)), ars = await Promise.all(urls.map(ratioOf));
+  if (GAL !== g) return;
+  galWrap.insertAdjacentHTML("beforeend", part.map((m, i) => {
+    const ar = Math.max(.45, Math.min(2.6, ars[i])), n = base + i;
+    return `<div class="gi ${m.k === "v" ? "v" : ""} ${n === g.me.j ? "on" : ""}" data-n="${n}" style="flex:${ar * 100} 1 ${Math.round(ar * 230)}px;animation-delay:${Math.min(i * 28, 700)}ms">
+      <i style="padding-bottom:${(100 / ar).toFixed(2)}%"></i>${urls[i] ? `<img src="${urls[i]}" alt="" loading="lazy">` : `<span class="ph">${m.k === "v" ? "VIDEO" : "HEIC"}</span>`}
+      ${m.c ? `<span class="mm">${esc(m.c)}</span>` : ""}</div>`;
+  }).join(""));
+  $("galMore").innerHTML = "+ &nbsp;더 보기";
+  $("galMore").parentElement.style.display = g.shown < g.me.list.length ? "" : "none";
+}
+function closeGal(){ lbEl.classList.remove("grid"); GAL = null; }
+$("lbGrid").onclick = e => { e.currentTarget.blur(); openGal(); };
+$("galMore").onclick = galMore;
+$("galBack").onclick = closeGal;
+galWrap.addEventListener("click", e => {
+  const it = e.target.closest(".gi"); if (!it || !LB) return;
+  const n = +it.dataset.n, changed = n !== LB.j;
+  LB.j = n; closeGal();
+  if (changed) showLB(0).then(() => lbEl.querySelector(".stage").lastElementChild?.animate(
+    [{ opacity: 0, transform: "scale(.88)" }, { opacity: 1, transform: "none" }], { duration: 500, easing: "cubic-bezier(.2,.8,.2,1)" }));
+});
+// 사진 삭제: 저장된 기록이면 확인 후 브라우저 저장소에서도 지우고, 입력창의 사진이면 올릴 목록에서만 뺀다
+// 확인 · 취소 창: askYes(질문, 설명, 확인 버튼 글자) → true / false
+let askDone = null;
+function askYes(q, d = "", yes = "삭제"){
+  $("askQ").textContent = q; $("askD").textContent = d; $("askYes").textContent = yes;
+  $("ask").classList.add("show"); setTimeout(() => $("askNo").focus(), 30);
+  return new Promise(res => askDone = v => { $("ask").classList.remove("show"); askDone = null; res(v); });
+}
+$("askYes").onclick = () => askDone?.(true);
+$("askNo").onclick = () => askDone?.(false);
+$("ask").addEventListener("mousedown", e => { if (e.target.id === "ask") askDone?.(false); });
+addEventListener("keydown", e => {   // 창이 떠 있는 동안 키 입력은 이 창만 받는다
+  if (!askDone) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (e.key === "Escape") askDone(false);
+  else if (e.key === "Enter") askDone(document.activeElement?.id !== "askNo");
+  else if (e.key === "Tab" || e.key.startsWith("Arrow")) (document.activeElement?.id === "askNo" ? $("askYes") : $("askNo")).focus();
+}, true);
+$("lbDel").onclick = async e => {
+  e.currentTarget.blur();
+  if (!LB) return;
+  const m = LB.list[LB.j], me = LB;
+  if (m.ref) {
+    m.ref.removed = true; drawGrid(); drawStat(); autoFill();
+  } else {
+    if (!await askYes("이 사진을 삭제할까요?", "삭제하면 되돌릴 수 없어요.")) return;
+    try { await mDel([m.id]); } catch { return toast("삭제하지 못했어요"); }
+    if (LB !== me) return;
+    thumbCache.delete(m.id);
+  }
+  LB.list.splice(LB.j, 1);
+  if (!m.ref) {   // 장소별 목록처럼 따로 만든 목록에서 지웠으면 원래 여행지에서도 뺀다
+    DB.countries.forEach(c => c.regions.forEach(r => r.cities.forEach(ct => ct.places.forEach(pl => {
+      const k = pl.media?.indexOf(m) ?? -1; if (k >= 0) pl.media.splice(k, 1); }))));
+    save(); if (view.city) render(false);
+  }
+  toast("사진을 삭제했어요");
+  if (!LB.list.length) return closeLB();
+  if (LB.j >= LB.list.length) { LB.j = LB.list.length - 1; showLB(-1); } else showLB(1);
+};
+const lbStep = d => { if (!LB) return; LB.j = (LB.j + d + LB.list.length) % LB.list.length; showLB(d); };
+lbEl.querySelector(".x").onclick = closeLB;
+lbEl.querySelector(".p").onclick = () => lbStep(-1);
+lbEl.querySelector(".n").onclick = () => lbStep(1);
+lbEl.addEventListener("mousedown", e => { if (e.target === lbEl) closeLB(); });
+addEventListener("keydown", e => {
+  if (!LB) return;
+  if (lbEl.classList.contains("grid")) { if (e.key === "Escape") { e.stopImmediatePropagation(); closeGal(); } return; }
+  if (e.key === "Escape") { e.stopImmediatePropagation(); if (memoT) { clearTimeout(memoT); memoT = 0; save(); } closeLB(); }
+  else if (document.activeElement === lbMemo) return;
+  else if (e.key === "ArrowLeft") lbStep(-1);
+  else if (e.key === "ArrowRight") lbStep(1);
+}, true);
+
+/* ---------------- 3D 지구본 (세계 단계) ----------------
+   캔버스에 정사영(orthographic)으로 그린다. 드래그 = 회전, 휠·핀치 = 확대.
+   등록한 나라를 누르면 그 나라로 돌아가며 확대한 뒤 평면 상세 지도로 넘어간다. */
+const gCanvas = document.getElementById("globe"), gctx = gCanvas.getContext("2d");
+const gproj = d3.geoOrthographic().clipAngle(90).precision(.5);
+const gpath = d3.geoPath(gproj, gctx);
+const graticule = d3.geoGraticule10();
+const pad3 = id => String(+id).padStart(3,"0");
+// 처음에는 대한민국(서울 부근)이 정면에 오도록
+const HOME = [127.8, 36.2];
+const G = { R: 300, cx: 0, cy: 0, k: 1, rot: [-HOME[0], -HOME[1]], hover: null, land: null, mesh: null, labels: [], stars: [], t0: 0 };
+let idleUntil = 0, flying = false, jumpNext = false, lastCountry = null, syncing = false, lastTf = d3.zoomIdentity;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const gCenter = () => [-gproj.rotate()[0], -gproj.rotate()[1]];
+// 나라의 화면 크기에 맞춘 확대 배율
+const kFor = f => clamp(.3 / Math.sqrt(d3.geoArea(mainlandFeature(f)) / Math.PI), 1.1, 3.5);
+
+function globeSize(){
+  // 캔버스가 약 400만 픽셀을 넘으면 브라우저 그리기가 급격히 느려진다 (1.5배 화면에서 13fps → 1.25배에서 90fps):
+  // 픽셀 수를 300만 이하로 묶는다
+  const dpr = Math.min(devicePixelRatio || 1, Math.sqrt(3e6 / (W*H)));
+  gCanvas.width = Math.round(W*dpr); gCanvas.height = Math.round(H*dpr);
+  gCanvas.style.width = W + "px"; gCanvas.style.height = H + "px";
+  gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  G.R = Math.min(W*.33, (H-190)/2);
+  G.cx = W/2; G.cy = H/2 + 26;
+  drawSpace();
+}
+
+/* 우주 배경: 깊은 검정에 선명한 별만. 흐릿한 띠나 안개는 두지 않는다.
+   반짝이는 별은 지구본 캔버스에 매 프레임 그린다 (회전하면 별이 살짝 흐른다) */
+function drawSpace(){
+  const cv = document.getElementById("space"), dpr = devicePixelRatio || 1;
+  cv.width = W*dpr; cv.height = H*dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
+  const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = "#000"; c.fillRect(0, 0, W, H);
+  // 고정된 잔별: 아주 작고 또렷한 점 (밝기 차이를 크게)
+  for (let i = 0; i < W*H/650; i++) {
+    const x = Math.random()*W, y = Math.random()*H, a = Math.random()**2.2 * .85 + .06;
+    c.fillStyle = `rgba(240,243,250,${a})`;
+    const sz = Math.random() < .04 ? 1.2 : .6;
+    c.fillRect(x, y, sz/dpr*Math.max(1, dpr*.9), sz/dpr*Math.max(1, dpr*.9));
+  }
+  // 움직이는 별: 깊이(depth)가 클수록 가깝다 → 더 크고 밝고, 회전·확대에 더 많이 움직인다
+  G.stars = d3.range(Math.round(W*H/8000)).map(() => {
+    const depth = Math.pow(Math.random(), 1.8) * .9 + .1, big = Math.random() < .06;
+    return { x: Math.random()*W - W/2, y: Math.random()*H - H/2, depth,
+      r: (big ? 1.5 + Math.random() : .45 + Math.random()*.55) * (.6 + depth*.8),
+      a: (.35 + Math.random()*.4) * (.5 + depth*.6), ph: Math.random()*Math.PI*2, sp: Math.random()*1.5 + .5,
+      hue: Math.random() < .15 ? "210,225,255" : Math.random() < .08 ? "255,236,210" : "255,255,255" };
+  });
+}
+/* 별의 움직임
+   - 시차: 지구본을 돌리면(좌우·상하) 가까운 별일수록 반대 방향으로 더 많이 흐른다
+   - 워프: 확대하면 별이 화면 중심에서 바깥으로 쏟아지고, 축소하면 안으로 빨려 든다
+   - 빛 꼬리: 빠르게 돌리거나 확대·축소할 때 속도만큼 별이 선으로 늘어난다
+   속도는 프레임마다 부드럽게 따라가서, 손을 놓으면 꼬리가 천천히 줄어든다 */
+const SV = { rot0: null, rot1: 0, lk: 0, vx: 0, vy: 0, vz: 0, t: 0 };
+function drawStars(c, now){
+  const dt = Math.min(50, now - (SV.t || now)) || 16; SV.t = now;
+  const lk = Math.log(G.k);
+  if (SV.rot0 == null) { SV.rot0 = G.rot[0]; SV.rot1 = G.rot[1]; SV.lk = lk; }
+  const d0 = ((G.rot[0] - SV.rot0) % 360 + 540) % 360 - 180, d1 = G.rot[1] - SV.rot1, dz = lk - SV.lk;
+  SV.rot0 = G.rot[0]; SV.rot1 = G.rot[1]; SV.lk = lk;
+  const f = 1 - Math.pow(.82, dt/16.7);                  // 속도 따라가기 (부드러운 감쇠)
+  SV.vx += (d0 - SV.vx) * f; SV.vy += (d1 - SV.vy) * f; SV.vz += (dz - SV.vz) * f;
+
+  const PAR = 2.2, cx = G.cx, cy = G.cy, zoomPush = Math.pow(G.k, .35);   // 은은하게: 시차·워프 폭을 줄임
+  const ox = G.rot[0] * PAR, oy = -G.rot[1] * PAR;
+  const wrap = (v, m) => ((v % m) + m * 1.5) % m - m/2;  // 화면 크기 상자 안에서 돌고 돌게
+  c.lineCap = "round";
+  for (const s of G.stars) {
+    // 시차 이동 후, 확대 배율만큼 중심에서 밀려난다 (가까운 별일수록 더 많이)
+    let x = wrap(s.x + ox*s.depth, W), y = wrap(s.y + oy*s.depth, H);
+    const z = 1 + (zoomPush - 1) * s.depth;
+    x = wrap(x * z, W*1.1); y = wrap(y * z, H*1.1);
+    const px = cx + x, py = cy - 26 + y;
+    // 이번 프레임의 화면 속도 → 꼬리 방향·길이
+    const vx = SV.vx*PAR*s.depth + x*SV.vz*.35*s.depth, vy = -SV.vy*PAR*s.depth + y*SV.vz*.35*s.depth;
+    const sp = Math.hypot(vx, vy), tw = .72 + .28*Math.sin(now/1000*s.sp + s.ph);
+    const glow = Math.min(1, sp / 10);                     // 빠를수록 살짝 밝아진다
+    c.globalAlpha = Math.min(1, s.a * tw * (1 + glow*.25));
+    if (sp > 1.2) {
+      const L = Math.min(sp * 3.5, 45 * s.depth + 6);
+      const g = c.createLinearGradient(px, py, px - vx/sp*L, py - vy/sp*L);
+      g.addColorStop(0, `rgba(${s.hue},.6)`); g.addColorStop(1, `rgba(${s.hue},0)`);
+      c.strokeStyle = g; c.lineWidth = Math.max(.5, s.r*.8);
+      c.beginPath(); c.moveTo(px, py); c.lineTo(px - vx/sp*L, py - vy/sp*L); c.stroke();
+    } else if (s.r > 1.6) {                               // 밝은 별은 빛 번짐
+      const g = c.createRadialGradient(px, py, 0, px, py, s.r*2.6);
+      g.addColorStop(0, `rgba(${s.hue},.7)`); g.addColorStop(1, `rgba(${s.hue},0)`);
+      c.fillStyle = g; c.beginPath(); c.arc(px, py, s.r*2.6, 0, Math.PI*2); c.fill();
+    }
+    c.fillStyle = `rgb(${s.hue})`; c.beginPath(); c.arc(px, py, s.r*.6, 0, Math.PI*2); c.fill();
+  }
+  c.globalAlpha = 1;
+}
+/* 지구본 성능: 해안선을 매 프레임 구면에 투영하는 게 가장 무겁다.
+   - 조각마다 중심과 반경을 미리 구해 두고, 화면에 안 보이는 뒷면 조각은 건너뛴다
+   - 멀리서 볼 때는 가벼운 110m 데이터, 확대하면 정밀한 50m 데이터 */
+function globeParts(topo){
+  const cap = g => { const c = d3.geoCentroid(g); let rad = 0;
+    const walk = a => typeof a[0] === "number" ? (rad = Math.max(rad, d3.geoDistance(c, a))) : a.forEach(walk);
+    walk(g.coordinates);
+    // 빠른 투영용: 꼭짓점마다 cosλcosφ, sinλcosφ, sinφ 를 미리 계산해 둔다
+    const rings = (g.type === "Polygon" ? g.coordinates : [g.coordinates]).map(ring => {
+      const a = new Float64Array(ring.length * 3);
+      ring.forEach(([lo, la], i) => { const l = lo*Math.PI/180, f = la*Math.PI/180, cf = Math.cos(f);
+        a[i*3] = Math.cos(l)*cf; a[i*3+1] = Math.sin(l)*cf; a[i*3+2] = Math.sin(f); });
+      return a; });
+    return { g, c, rad, rings }; };
+  const land = topojson.merge(topo, topo.objects.countries.geometries);
+  const mesh = topojson.mesh(topo, topo.objects.countries, (a,b) => a !== b);
+  return { land: land.coordinates.map(cs => cap({ type:"Polygon", coordinates: cs })),
+           mesh: mesh.coordinates.map(cs => cap({ type:"LineString", coordinates: cs })) };
+}
+function drawParts(c, parts, center, vis, fast, closed){
+  c.beginPath();
+  if (!fast) { for (const p of parts) if (d3.geoDistance(center, p.c) - p.rad < vis) gpath(p.g); return; }
+  // 확대해서 지구본 가장자리가 화면 밖일 때: d3의 구면 자르기 대신 직접 정사영.
+  // 뒷면 점은 가장자리 원 위로 붙인다 (그 원은 화면 밖이라 보이지 않는다)
+  const [ra, rb] = gproj.rotate(), r = gproj.scale(), [tx, ty] = gproj.translate();
+  const A = ra*Math.PI/180, B = rb*Math.PI/180, ca = Math.cos(A), sa = Math.sin(A), cb = Math.cos(B), sb = Math.sin(B);
+  let lx = 0, ly = 0;
+  for (const p of parts) {
+    if (d3.geoDistance(center, p.c) - p.rad >= vis) continue;
+    for (const a of p.rings) {
+      for (let i = 0, n = a.length; i < n; i += 3) {
+        const x = a[i]*ca - a[i+1]*sa, y = a[i+1]*ca + a[i]*sa, z = a[i+2];
+        const X = x*cb - z*sb; let Y = y, Z = z*cb + x*sb;
+        if (X < 0) { const m = Math.hypot(Y, Z) || 1; Y /= m; Z /= m; }
+        const px = tx + r*Y, py = ty - r*Z;
+        if (i === 0) { c.moveTo(px, py); lx = px; ly = py; }
+        else if ((px-lx)*(px-lx) + (py-ly)*(py-ly) > 2 || i === n - 3) { c.lineTo(px, py); lx = px; ly = py; }   // 1px 안쪽 점은 건너뛴다
+      }
+      if (closed) c.closePath();
+    }
+  }
+}
+function initGlobe(){
+  G.hi = globeParts(topoData);
+  fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json").then(r => r.json())
+    .then(t => { G.lo = globeParts(t); }).catch(() => {});
+  G.labels = features.map(f => ({ f, a: d3.geoArea(f) })).filter(o => o.a > .006 || findCountry(o.f.id))
+    .map(({f,a}) => ({ id: pad3(f.id), text: (SHORT[f.properties.name] || f.properties.name).toUpperCase(),
+      c: d3.geoCentroid(mainlandFeature(f)), size: clamp(Math.sqrt(a)*26, 7, 14) }));
+  globeSize(); G.t0 = performance.now();
+  idleUntil = G.t0 + 6500;   // 인트로가 끝난 뒤에도 한국을 잠시 정면에 둔다
+  let last = performance.now();
+  d3.timer(() => {
+    const now = performance.now(), dt = Math.min(50, now - last); last = now;
+    if (!document.body.classList.contains("globe") && !flying) return;
+    if (!flying && now > idleUntil) G.rot[0] += dt * .0045;   // 천천히 자전
+    drawGlobe(now);
+  });
+}
+
+function drawGlobe(now){
+  // 인트로 제목이 사라지기 시작할 때(1.9초) 지구본이 나타난다
+  const REVEAL = 1900, since = now - G.t0;
+  const c = gctx, e = d3.easeCubicOut(clamp((since - REVEAL) / 1800, 0, 1));
+  const r = G.R * G.k * (.84 + .16*e), {cx, cy} = G;
+  gproj.scale(r).translate([cx, cy]).rotate([G.rot[0] - (1-e)*80, G.rot[1], 0]);
+  c.clearRect(0, 0, W, H); drawStars(c, now);
+  const sphere = {type:"Sphere"};
+
+  // 등장 순간 한 번: 지구본 뒤에서 강한 파란 빛이 터졌다가 잦아든다
+  const ft = (since - REVEAL - 150) / 2600;
+  if (ft > 0 && ft < 1) {
+    const a = ft < .22 ? d3.easeQuadOut(ft / .22) : 1 - d3.easeCubicInOut((ft - .22) / .78);
+    const spread = r * (1.18 + .5 * d3.easeCubicOut(ft));
+    c.globalAlpha = 1;
+    let fg = c.createRadialGradient(cx, cy, r * .92, cx, cy, spread);
+    fg.addColorStop(0, `rgba(120,180,255,${.95*a})`); fg.addColorStop(.18, `rgba(70,140,255,${.6*a})`);
+    fg.addColorStop(.5, `rgba(40,100,240,${.2*a})`); fg.addColorStop(1, "rgba(30,80,220,0)");
+    c.fillStyle = fg; c.beginPath(); c.arc(cx, cy, spread, 0, 2*Math.PI); c.fill();
+    // 테두리에 붙은 선명한 빛 고리
+    c.beginPath(); c.arc(cx, cy, r * 1.005, 0, 2*Math.PI);
+    c.strokeStyle = `rgba(190,220,255,${.9*a})`; c.lineWidth = 2 + 3*a; c.shadowColor = "rgba(90,160,255,.9)"; c.shadowBlur = 30*a;
+    c.stroke(); c.shadowBlur = 0;
+  }
+  c.globalAlpha = e;
+
+  // 햇빛 방향 (왼쪽 위) — 빛 받는 면은 밝고, 반대편은 우주처럼 깊게 가라앉는다
+  const lx = cx - r*.48, ly = cy - r*.42;
+  // 바깥 대기: 넓게 번지지 않고 테두리에 바짝 붙은 얇은 푸른 막
+  let g = c.createRadialGradient(cx, cy, r*.985, cx, cy, r*1.07);
+  g.addColorStop(0, "rgba(110,160,235,.32)"); g.addColorStop(.4, "rgba(80,130,220,.08)"); g.addColorStop(1, "rgba(80,130,220,0)");
+  c.fillStyle = g; c.beginPath(); c.arc(cx, cy, r*1.07, 0, 2*Math.PI); c.fill();
+  // 바다: 짙은 남흑색
+  g = c.createRadialGradient(lx, ly, r*.05, cx, cy, r*1.05);
+  g.addColorStop(0, "#1f2836"); g.addColorStop(.55, "#0c1118"); g.addColorStop(1, "#04060a");
+  c.fillStyle = g; c.beginPath(); gpath(sphere); c.fill();
+  c.beginPath(); gpath(graticule); c.strokeStyle = "rgba(160,190,230,.035)"; c.lineWidth = .6; c.stroke();
+  // 땅: 빛 쪽이 밝은 회청색
+  const landG = c.createLinearGradient(lx, ly, cx + r*.7, cy + r*.8);
+  landG.addColorStop(0, "#565d68"); landG.addColorStop(.5, "#3a3f47"); landG.addColorStop(1, "#24272c");
+  const center = gCenter(), vis = Math.min(Math.PI/2, Math.asin(Math.min(1, Math.hypot(W, H) / 2 / r))) + .05;
+  // 지구본 가장자리가 화면 밖으로 나갈 만큼 확대하면 정밀 데이터 + 빠른 투영, 그 전까지는 가벼운 데이터
+  const fast = r > Math.hypot(W, H) / 2 * 1.02;
+  const set = G.k >= 3 || !G.lo ? G.hi : G.lo;   // 3배 이상 확대해야 정밀 해안선이 눈에 띈다
+  drawParts(c, set.land, center, vis, fast, true); c.fillStyle = landG; c.fill();
+  // 등록한 나라
+  const copper = c.createLinearGradient(cx - r*.8, cy - r*.8, cx + r*.5, cy + r);
+  copper.addColorStop(0, "#eaa968"); copper.addColorStop(.5, "#c47636"); copper.addColorStop(1, "#8a4a22");
+  DB.countries.forEach(rc => { const f = byId.get(rc.id); if (!f) return;
+    c.beginPath(); gpath(f); c.fillStyle = statusOf(rc) === "visited" ? copper : "#56473a"; c.fill(); });
+  if (G.hover) { c.beginPath(); gpath(G.hover); c.fillStyle = "rgba(255,255,255,.09)"; c.fill(); }
+  // 국경
+  drawParts(c, set.mesh, center, vis, fast, false); c.strokeStyle = "rgba(125,130,138,.42)"; c.lineWidth = .5; c.stroke();
+  DB.countries.forEach(rc => { const f = byId.get(rc.id); if (!f) return;
+    const v = statusOf(rc) === "visited";
+    c.setLineDash(v ? [] : [3, 3]); c.beginPath(); gpath(f);
+    c.strokeStyle = v ? "rgba(243,190,130,.75)" : "rgba(191,174,149,.8)"; c.lineWidth = .9; c.stroke(); });
+  c.setLineDash([]);
+  // 밤 쪽 그림자: 햇빛 반대편으로 갈수록 거의 검정까지
+  g = c.createRadialGradient(lx, ly, r*.1, lx, ly, r*1.75);
+  g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(.45, "rgba(0,0,0,.05)"); g.addColorStop(.7, "rgba(0,0,0,.5)");
+  g.addColorStop(.88, "rgba(0,0,0,.82)"); g.addColorStop(1, "rgba(0,0,0,.92)");
+  c.fillStyle = g; c.beginPath(); gpath(sphere); c.fill();
+  // 낮 쪽 은은한 반사광
+  g = c.createRadialGradient(lx, ly, 0, lx, ly, r*.7);
+  g.addColorStop(0, "rgba(220,230,255,.10)"); g.addColorStop(1, "rgba(220,230,255,0)");
+  c.fillStyle = g; c.beginPath(); gpath(sphere); c.fill();
+  // 테두리 빛: 햇빛 받는 가장자리만 가늘고 또렷하게
+  const rim = c.createLinearGradient(lx - r*.3, ly - r*.3, cx + r*.6, cy + r*.6);
+  rim.addColorStop(0, "rgba(170,205,255,.95)"); rim.addColorStop(.45, "rgba(120,165,240,.35)"); rim.addColorStop(.75, "rgba(90,130,220,0)");
+  c.beginPath(); c.arc(cx, cy, r - .6, 0, 2*Math.PI); c.strokeStyle = rim; c.lineWidth = 1.6; c.stroke();
+
+  // 나라 이름: 앞면 가운데에 가까울수록 선명하게
+  const cen = gCenter(), kf = Math.sqrt(G.k) * (G.R / 330);
+  c.textAlign = "center"; c.textBaseline = "middle"; c.letterSpacing = "1.2px";
+  G.labels.forEach(L => {
+    const d = d3.geoDistance(L.c, cen); if (d > 1.22) return;
+    const s = L.size * kf; if (s < 7) return;
+    const rc = findCountry(L.id), [x, y] = gproj(L.c);
+    c.globalAlpha = e * clamp((1.22 - d) / .4, 0, 1);
+    c.font = `${rc ? 700 : 400} ${s}px Lato, Pretendard, sans-serif`;
+    c.fillStyle = !rc ? "rgba(150,154,160,.85)" : statusOf(rc) === "visited" ? "rgba(40,20,8,.88)" : "#dcc9ae";
+    c.fillText(L.text, x, y);
+  });
+  c.globalAlpha = 1; c.letterSpacing = "0px";
+  // 검색한 곳: 구리색 점과 퍼지는 고리
+  if (G.mark) {
+    const age = (now - G.mark.t0) / 1000;
+    if (age > 8) G.mark = null;
+    else if (age > 0 && d3.geoDistance(G.mark.ll, cen) < Math.PI/2 - .02) {
+      const [x, y] = gproj(G.mark.ll);
+      c.globalAlpha = e * (age < 6.5 ? 1 : 1 - (age - 6.5) / 1.5);
+      for (let j = 0; j < 2; j++) {
+        const ph = (age * .55 + j * .5) % 1;
+        c.beginPath(); c.arc(x, y, 5 + ph * 30, 0, Math.PI*2);
+        c.strokeStyle = `rgba(227,161,96,${(1 - ph) * .9})`; c.lineWidth = 1.5; c.stroke();
+      }
+      c.beginPath(); c.arc(x, y, 4.5, 0, Math.PI*2); c.fillStyle = "#e3a160"; c.fill();
+      c.lineWidth = 1.5; c.strokeStyle = "#1a0f07"; c.stroke();
+      c.globalAlpha = 1;
+    }
+  }
+}
+
+// 드래그 회전 · 휠/핀치 확대
+const gzoom = d3.zoom().scaleExtent([.75, 6]).clickDistance(4)
+  .on("start", () => { if (!syncing) idleUntil = Infinity; })
+  .on("zoom", ev => {
+    const t = ev.transform;
+    if (!syncing && !flying) {
+      if (t.k !== lastTf.k) G.k = t.k;
+      else { const deg = 57.3 / (G.R * G.k);
+        G.rot[0] += (t.x - lastTf.x) * deg; G.rot[1] = clamp(G.rot[1] - (t.y - lastTf.y) * deg, -80, 80); }
+    }
+    lastTf = t;
+  })
+  .on("end", () => { if (!syncing) idleUntil = performance.now() + 3500; });
+d3.select(gCanvas).call(gzoom).on("dblclick.zoom", null);
+
+/* 휠 확대·축소: 스프링(임계 감쇠)으로 움직인다 → 천천히 출발해 가속했다가 감속하며 멈춘다.
+   휠을 연달아 돌리면 목표만 늘어나고 움직임은 끊기지 않고 이어진다. 배율은 로그 단위로 다룬다 */
+const GZ = { goal: 0, x: 0, v: 0, raf: 0, last: 0, OMEGA: 9 };
+d3.select(gCanvas).on("wheel.zoom", null);
+gCanvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (flying) return;
+  const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode ? 500 : 1) * (e.ctrlKey ? 5 : 1);
+  if (!GZ.raf) { GZ.x = Math.log(G.k); GZ.goal = GZ.x; GZ.v = 0; GZ.last = performance.now(); }
+  GZ.goal = clamp(GZ.goal - dy * .0022 * Math.LN2, Math.log(.75), Math.log(6));
+  idleUntil = Infinity;
+  if (!GZ.raf) GZ.raf = requestAnimationFrame(gzStep);
+}, { passive: false });
+function gzStep(now){
+  const dt = Math.min(.034, (now - GZ.last) / 1000) || .016; GZ.last = now;
+  if (flying) { GZ.raf = 0; return; }
+  const w = GZ.OMEGA, a = w*w*(GZ.goal - GZ.x) - 2*w*GZ.v;   // 임계 감쇠 스프링
+  GZ.v += a * dt; GZ.x += GZ.v * dt;
+  if (Math.abs(GZ.goal - GZ.x) < 1e-4 && Math.abs(GZ.v) < 1e-3) {
+    GZ.x = GZ.goal; G.k = Math.exp(GZ.x); GZ.raf = 0; syncZoom(); idleUntil = performance.now() + 3500; return;
+  }
+  G.k = Math.exp(GZ.x);
+  GZ.raf = requestAnimationFrame(gzStep);
+}
+function syncZoom(){ syncing = true; d3.select(gCanvas).call(gzoom.transform, d3.zoomIdentity.scale(G.k)); syncing = false; }
+
+// 화면 좌표 → 지구본 위의 나라
+function globeHit(px, py){
+  const ll = gproj.invert([px, py]);
+  if (!ll || d3.geoDistance(ll, gCenter()) > Math.PI/2 - .01) return { ll: null, f: null };
+  const reg = DB.countries.map(c => byId.get(c.id)).filter(Boolean).find(f => d3.geoContains(f, ll));
+  return { ll, f: reg || features.find(f => d3.geoContains(f, ll)) || null };
+}
+gCanvas.addEventListener("mousemove", e => {
+  if (flying) return;
+  const { f } = globeHit(e.clientX, e.clientY), rc = f && findCountry(f.id);
+  G.hover = f;
+  gCanvas.classList.toggle("on-country", !!rc);
+  if (rc) idleUntil = Math.max(idleUntil, performance.now() + 1500);   // 등록한 나라 위에서는 잠시 멈춤
+  f ? tip(e, labelOf(f) + (rc ? ` · ${placesOf(rc).length}곳` : "")) : tip();
+});
+gCanvas.addEventListener("mouseleave", () => { G.hover = null; tip(); });
+d3.select(gCanvas).on("click", e => {
+  if (flying) return;
+  const [px, py] = d3.pointer(e), { ll, f } = globeHit(px, py);
+  if (recPick) return ll ? recPicked(ll) : toast("지구 위를 클릭해 주세요");
+  if (adding) {
+    stopAdding();
+    if (!f) return toast("나라 위를 클릭해 주세요");
+    const exist = findCountry(f.id);
+    if (exist) return flyTo(exist);
+    return openForm({ kind:"country", id: pad3(f.id), name: f.properties.name, ll });
+  }
+  const rc = f && findCountry(f.id);
+  if (rc) flyTo(rc);
+});
+
+// 지구본 → 나라: 그 나라를 정면으로 돌리며 확대한 뒤 평면 지도로
+function flyTo(rc, done){
+  const f = byId.get(rc.id);
+  if (!f) { go({country: rc}); return done && done(); }
+  flying = true; tip(); G.hover = null;
+  const cen = d3.geoCentroid(mainlandFeature(f));
+  let lam = -cen[0];
+  while (lam - G.rot[0] > 180) lam -= 360;
+  while (lam - G.rot[0] < -180) lam += 360;
+  const ir = d3.interpolate([G.rot[0], G.rot[1]], [lam, -cen[1]]), ik = d3.interpolate(G.k, kFor(f));
+  d3.select(gCanvas).transition("fly").duration(1300).ease(d3.easeCubicInOut)
+    .tween("fly", () => t => { const r = ir(t); G.rot[0] = r[0]; G.rot[1] = r[1]; G.k = ik(t); })
+    .on("end", () => { flying = false; syncZoom(); go({country: rc}); done && done(); });
+}
+// 나라 → 지구본: 떠나온 나라에서 시작해 한 발 물러난다
+function globeReturn(rc){
+  const f = rc && byId.get(rc.id);
+  if (f) { const cen = d3.geoCentroid(mainlandFeature(f)); G.rot = [-cen[0], -cen[1]]; G.k = kFor(f); }
+  idleUntil = Infinity;
+  const ik = d3.interpolate(G.k, 1), ip = d3.interpolate(G.rot[1], clamp(G.rot[1], -35, 10));
+  d3.select(gCanvas).transition("fly").delay(100).duration(1500).ease(d3.easeCubicInOut)
+    .tween("back", () => t => { G.k = ik(t); G.rot[1] = ip(t); })
+    .on("end", () => { syncZoom(); idleUntil = performance.now() + 2500; });
+}
+
+/* ---------------- 검색 ----------------
+   1) 내가 기록한 나라·지역·도시·여행지와 세계 모든 나라(영어·한글 이름)를 바로 찾는다
+   2) 그 밖의 도시·지역은 Enter로 전 세계 지명 검색(OpenStreetMap Nominatim)
+   찾은 곳이 기록한 나라 안이면 평면 지도로 들어가 그곳을 확대, 아니면 지구본을 그곳으로 돌린다 */
+const normS = s => String(s || "").toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+const KO_ALIAS = { "turkey":"튀르키예", "myanmar":"미얀마", "congo":"콩고", "vatican":"바티칸", "saint helena":"세인트헬레나",
+  "pitcairn is.":"핏케언 제도", "trinidad and tobago":"트리니다드 토바고", "saint lucia":"세인트루시아", "st-martin":"생마르탱",
+  "st-barthélemy":"생바르텔레미", "åland":"올란드 제도", "cabo verde":"카보베르데", "indian ocean ter.":"오스트레일리아령 인도양 영토",
+  "ashmore and cartier is.":"애시모어 카르티에 제도", "siachen glacier":"시아첸 빙하", "united states of america":"미국", "dem. rep. congo":"콩고민주공화국", "central african rep.":"중앙아프리카공화국",
+  "bosnia and herz.":"보스니아 헤르체고비나", "dominican rep.":"도미니카공화국", "eq. guinea":"적도 기니", "s. sudan":"남수단",
+  "solomon is.":"솔로몬 제도", "w. sahara":"서사하라", "macedonia":"북마케도니아", "côte d'ivoire":"코트디부아르", "eswatini":"에스와티니",
+  "falkland is.":"포클랜드 제도", "n. cyprus":"북키프로스", "somaliland":"소말릴란드", "kosovo":"코소보", "fr. s. antarctic lands":"프랑스령 남방 및 남극",
+  "faeroe is.":"페로 제도", "cayman is.":"케이맨 제도", "marshall is.":"마셜 제도", "cook is.":"쿡 제도", "british virgin is.":"영국령 버진아일랜드",
+  "u.s. virgin is.":"미국령 버진아일랜드", "st. vin. and gren.":"세인트빈센트 그레나딘", "antigua and barb.":"앤티가 바부다",
+  "st. kitts and nevis":"세인트키츠 네비스", "são tomé and principe":"상투메 프린시페", "heard i. and mcdonald is.":"허드 맥도널드 제도",
+  "br. indian ocean ter.":"영국령 인도양 지역", "s. geo. and the is.":"사우스조지아 사우스샌드위치 제도", "n. mariana is.":"북마리아나 제도",
+  "fr. polynesia":"프랑스령 폴리네시아", "wallis and futuna is.":"월리스 푸투나", "st. pierre and miquelon":"생피에르 미클롱", "turks and caicos is.":"터크스 케이커스 제도" };
+const ISO_ALIAS = { "united states of america":"us", "dem. rep. congo":"cd", "congo":"cg", "central african rep.":"cf", "bosnia and herz.":"ba",
+  "dominican rep.":"do", "eq. guinea":"gq", "s. sudan":"ss", "solomon is.":"sb", "w. sahara":"eh", "macedonia":"mk", "north macedonia":"mk",
+  "côte d'ivoire":"ci", "eswatini":"sz", "falkland is.":"fk", "kosovo":"xk", "turkey":"tr", "czechia":"cz", "timor-leste":"tl",
+  "faeroe is.":"fo", "cayman is.":"ky", "marshall is.":"mh", "cook is.":"ck", "fr. polynesia":"pf", "palestine":"ps", "myanmar":"mm",
+  "st. vin. and gren.":"vc", "antigua and barb.":"ag", "st. kitts and nevis":"kn", "são tomé and principe":"st", "n. mariana is.":"mp",
+  "vatican":"va", "trinidad and tobago":"tt", "saint lucia":"lc", "cabo verde":"cv", "saint helena":"sh", "pitcairn is.":"pn",
+  "u.s. virgin is.":"vi", "british virgin is.":"vg", "turks and caicos is.":"tc", "s. geo. and the is.":"gs", "br. indian ocean ter.":"io",
+  "st. pierre and miquelon":"pm", "wallis and futuna is.":"wf", "st-martin":"mf", "st-barthélemy":"bl", "fr. s. antarctic lands":"tf",
+  "åland":"ax", "heard i. and mcdonald is.":"hm", "australia":"au" };
+const ISO_BY_NAME = new Map();
+const OLD_CODES = new Set(["DD","FX","YU","CS","SU","ZR","BU","TP","NT","YD","AN","QO","EU","EZ","UN","ZZ","XA","XB"]);
+// 같은 번호를 쓰는 작은 영토가 있어서(호주와 애시모어 제도 등) 번호가 같은 모든 지형에서 코드를 찾는다
+const isoOf = id => { const key = String(+id).padStart(3, "0");
+  for (const f of features) { if (String(+f.id).padStart(3, "0") !== key) continue;
+    const n = normS(f.properties.name), c = ISO_ALIAS[n] || ISO_BY_NAME.get(n); if (c) return c; }
+  return ""; };
+const KO_COUNTRY = (() => { const m = new Map(); try {
+  const en = new Intl.DisplayNames(["en"], {type:"region"}), ko = new Intl.DisplayNames(["ko"], {type:"region"});
+  for (let i = 0; i < 26; i++) for (let j = 0; j < 26; j++) {
+    const code = String.fromCharCode(65+i, 65+j); let n;
+    if (OLD_CODES.has(code)) continue;   // 동독·소련처럼 없어진 나라 코드는 건너뛴다
+    try { n = en.of(code); } catch { continue; }
+    if (n && n !== code) { m.set(normS(n), ko.of(code)); if (!ISO_BY_NAME.has(normS(n))) ISO_BY_NAME.set(normS(n), code.toLowerCase()); }
+  } } catch {} return m; })();
+const KO_EXTRA = { "south korea":["한국","남한","korea"], "north korea":["북한"], "united states of america":["usa","america","미합중국"],
+  "united kingdom":["uk","britain","잉글랜드"], "china":["중화인민공화국"], "taiwan":["타이완"], "czechia":["체코공화국","czech republic"],
+  "netherlands":["holland","홀란드"], "turkey":["türkiye","튀르키예"], "myanmar":["버마","burma"] };
+const koCountry = en => KO_ALIAS[normS(en)] || KO_COUNTRY.get(normS(en)) || "";
+
+function searchIndex(){
+  const out = [];
+  features.forEach(f => {
+    const en = f.properties.name, rc = findCountry(f.id), ko = rc?.name || koCountry(en);
+    out.push({ kind:"country", label: ko || en, sub: ko ? en : "", keys:[en, ko, ...(KO_EXTRA[normS(en)] || [])], f, rc, v: rc && {country: rc}, st: rc && statusOf(rc) });
+  });
+  DB.countries.forEach(c => c.regions.forEach(r => {
+    out.push({ kind:"region", label:r.name, sub:c.name, keys:[r.name], rc:c, v:{country:c, region:r}, st:statusOf(r) });
+    r.cities.forEach(ci => {
+      out.push({ kind:"city", label:ci.name, sub:`${c.name} · ${r.name}`, keys:[ci.name], rc:c, v:{country:c, region:r, city:ci}, st:statusOf(ci) });
+      ci.places.forEach((p, i) => out.push({ kind:"place", label:p.name, sub:`${c.name} · ${ci.name}`, keys:[p.name], rc:c, v:{country:c, region:r, city:ci}, i, st:p.status }));
+    });
+  }));
+  return out;
+}
+function searchLocal(q){
+  const n = normS(q); if (!n) return [];
+  const pri = { city:0, region:1, place:2, country:3 };
+  return searchIndex().map(it => {
+    let best = 9;
+    it.keys.forEach(k => { const s = normS(k); if (!s) return;
+      if (s === n) best = Math.min(best, 0); else if (s.startsWith(n)) best = Math.min(best, 1); else if (s.includes(n)) best = Math.min(best, 2); });
+    return { it, sc: best * 10 + (it.rc ? 0 : 5) + pri[it.kind] * .1 };
+  }).filter(o => o.sc < 90).sort((a, b) => a.sc - b.sc).slice(0, 7).map(o => o.it);
+}
+const GEO_KIND = t => ({ country:"COUNTRY", state:"REGION", province:"REGION", region:"REGION", county:"REGION", state_district:"REGION",
+  city:"CITY", town:"CITY", village:"CITY", municipality:"CITY", city_district:"CITY", borough:"CITY", suburb:"CITY", quarter:"CITY" }[t] || "PLACE");
+async function searchWorld(q){
+  const u = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=ko,en&q=" + encodeURIComponent(q);
+  const res = await fetch(u); if (!res.ok) throw new Error(res.status);
+  return (await res.json()).map(g => {
+    const parts = g.display_name.split(",").map(s => s.trim()).filter(Boolean);
+    return { kind:"world", tag: GEO_KIND(g.addresstype || g.type), label: g.name || parts[0], sub: parts.slice(1).filter(s => !/^\d[\d-]*$/.test(s)).slice(-3).join(" · "),
+      ll:[+g.lon, +g.lat], bb: g.boundingbox.map(Number), type: g.addresstype || g.type };
+  }).sort((a, b) => (a.tag === "PLACE") - (b.tag === "PLACE"));   // 나라·지역·도시를 역·건물 같은 장소보다 먼저
+}
+
+const sEl = document.getElementById("search"), sIn = document.getElementById("sInput"), sList = document.getElementById("sList");
+let sItems = [], sOn = 0, sWorldFor = "";
+const TAG = { country:"COUNTRY", region:"REGION", city:"CITY", place:"PLACE" };
+const TAG_KO = { COUNTRY:"나라", REGION:"지역", CITY:"도시", PLACE:"장소" };
+function hiName(label, q){
+  const i = normS(label).indexOf(normS(q));
+  return i < 0 || !q.trim() ? esc(label) : esc(label.slice(0, i)) + "<b>" + esc(label.slice(i, i + q.trim().length)) + "</b>" + esc(label.slice(i + q.trim().length));
+}
+function drawList(extra){
+  const q = sIn.value;
+  let html = sItems.map((it, i) => `<li data-i="${i}" class="${i === sOn ? "on" : ""}">
+      <span class="k ${it.kind === "world" ? "w" : ""}">${TAG_KO[it.tag || TAG[it.kind]] || ""}</span>
+      <span class="tx"><span class="n">${hiName(it.label, q)}</span>${it.sub ? `<span class="s">${esc(it.sub)}</span>` : ""}</span>
+      ${it.st ? `<span class="st ${it.st}"></span>` : ""}</li>`).join("");
+  if (extra) html += extra;
+  else if (q.trim() && sWorldFor !== q.trim()) html += `<li class="more" data-more="1">↵ &nbsp;전 세계에서 <em>${esc(q.trim())}</em> 찾기</li>`;
+  sList.innerHTML = html;
+  sEl.classList.toggle("open", !!html);
+}
+function updateSearch(){
+  sWorldFor = ""; sItems = searchLocal(sIn.value); sOn = sItems.length ? 0 : -1; drawList();
+}
+async function runWorld(){
+  const q = sIn.value.trim(); if (!q) return;
+  sWorldFor = q; drawList(`<li class="msg">전 세계 지명에서 찾는 중…</li>`);
+  try {
+    let found = await searchWorld(q);
+    if (sIn.value.trim() !== q) return;
+    // 한글 지명은 '오사카시', '나고야시'처럼 '시'가 붙어 있어야 잡히는 곳이 많다: 딱 맞는 곳이 없으면 한 번 더 찾는다
+    if (/^[가-힣\s]+$/.test(q) && !/[시도현부군구주]$/.test(q) && !found.some(it => it.tag !== "PLACE" && normS(it.label) === normS(q))) {
+      await wait(1100);   // 지명 검색은 초당 한 번까지
+      if (sIn.value.trim() !== q) return;
+      found = [...(await searchWorld(q + "시")), ...found];
+    }
+    const seen = new Set();
+    found = found.filter(it => { const key = it.label + "|" + it.sub; if (seen.has(key)) return false; seen.add(key); return true; });
+    sItems = [...searchLocal(q).slice(0, 3), ...found]; sOn = sItems.findIndex(it => it.kind === "world");
+    if (!found.length) { sOn = sItems.length ? 0 : -1; return drawList(`<li class="msg">'${esc(q)}'에 맞는 곳을 찾지 못했어요</li>`); }
+    drawList(); goSearch(sItems[sOn], true);    // 가장 맞는 곳으로 바로 이동, 다른 후보는 목록에 남긴다
+  } catch { drawList(`<li class="msg">지명 검색에 연결하지 못했어요 · 잠시 후 다시 해 보세요</li>`); }
+}
+function closeSearch(){ sEl.classList.remove("open"); }
+sIn.addEventListener("input", updateSearch);
+sIn.addEventListener("focus", () => { if (sIn.value.trim()) { sItems.length ? drawList() : updateSearch(); } });
+sIn.addEventListener("keydown", e => {
+  e.stopPropagation();
+  const n = sItems.length;
+  if (e.key === "ArrowDown" && n) { e.preventDefault(); sOn = (sOn + 1) % n; drawList(); }
+  else if (e.key === "ArrowUp" && n) { e.preventDefault(); sOn = (sOn - 1 + n) % n; drawList(); }
+  else if (e.key === "Enter") { e.preventDefault();
+    if (e.isComposing) return;
+    if (sOn >= 0 && sItems[sOn]) goSearch(sItems[sOn]); else runWorld(); }
+  else if (e.key === "Escape") { closeSearch(); sIn.blur(); }
+});
+sList.addEventListener("mousedown", e => e.preventDefault());   // 입력창 포커스 유지
+sList.addEventListener("click", e => {
+  const li = e.target.closest("li"); if (!li) return;
+  if (li.dataset.more) return runWorld();
+  const it = sItems[+li.dataset.i]; if (it) { sOn = +li.dataset.i; goSearch(it); }
+});
+sList.addEventListener("mousemove", e => { const li = e.target.closest("li[data-i]"); if (li && +li.dataset.i !== sOn) { sOn = +li.dataset.i; sList.querySelectorAll("li[data-i]").forEach(el => el.classList.toggle("on", +el.dataset.i === sOn)); } });
+document.addEventListener("mousedown", e => { if (!sEl.contains(e.target)) closeSearch(); });
+addEventListener("keydown", e => {
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && !modal.classList.contains("show") && !recEl.classList.contains("show")) { e.preventDefault(); sIn.focus(); sIn.select(); }
+});
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let searchRun = 0;
+async function goSearch(it, keepList){
+  if (!it || flying) return;
+  if (!keepList) { closeSearch(); sIn.blur(); }
+  if (adding) stopAdding();
+  const run = ++searchRun;
+  sIn.value = it.label;
+  if (it.v) return enterCountry(it.v, it.i, null, run);
+  if (it.kind === "country") return globeFly(d3.geoCentroid(mainlandFeature(it.f)), kFor(it.f), `${it.label} · 아직 기록이 없는 나라예요`);
+  // 전 세계 지명 결과
+  const [s, n, w, e] = it.bb, f = features.find(f => d3.geoContains(f, it.ll)), rc = f && findCountry(f.id);
+  if (rc && it.type !== "country") {
+    return enterCountry({country: rc}, null, () => {
+      zoomToBounds(boxAround([{lng:w, lat:s}, {lng:e, lat:n}], { REGION:.4, CITY:.08 }[it.tag] || .015), .65);
+      showPin(it.ll);
+    }, run);
+  }
+  if (rc) return enterCountry({country: rc}, null, null, run);
+  const span = Math.max(.05, n - s, (e - w) * Math.cos(it.ll[1] * Math.PI / 180));
+  globeFly(it.ll, it.type === "country" && f ? kFor(f) : clamp(70 / span, 1.3, 6), f ? `${koCountry(f.properties.name) || f.properties.name} · 아직 기록이 없는 나라예요` : "");
+}
+// 기록한 나라 안으로: 지구본이면 그 나라로 날아가 들어가고, 이어서 지역·도시·여행지까지
+async function enterCountry(v, i, after, run){
+  const rc = v.country;
+  if (view.country !== rc) {
+    if (document.body.classList.contains("globe")) { await new Promise(res => flyTo(rc, res)); await wait(500); }
+    else { go({country: rc}); await wait(1600); }
+  } else if (!v.region && (view.region || view.city)) { go({country: rc}); if (!after) return; await wait(1400); }
+  if (run !== searchRun) return;
+  if (v.region && (view.region !== v.region || view.city !== (v.city || null))) { go(v); await wait(1600); }
+  if (run !== searchRun) return;
+  if (i != null) focusPlace(i);
+  if (after) after();
+}
+// 기록이 없는 나라나 그 밖의 곳: 지구본을 돌려 그곳을 정면에 두고 표시
+async function globeFly(ll, kk, msg){
+  if (!document.body.classList.contains("globe")) { go({}); await wait(120); }
+  flying = true; tip(); G.hover = null; idleUntil = Infinity;
+  G.mark = { ll, t0: performance.now() + 1200 };
+  let lam = -ll[0];
+  while (lam - G.rot[0] > 180) lam -= 360;
+  while (lam - G.rot[0] < -180) lam += 360;
+  const ir = d3.interpolate([G.rot[0], G.rot[1]], [lam, clamp(-ll[1], -80, 80)]), ik = d3.interpolate(G.k, clamp(kk, .75, 6));
+  d3.select(gCanvas).transition("fly").duration(1700).ease(d3.easeCubicInOut)
+    .tween("fly", () => t => { const r = ir(t); G.rot[0] = r[0]; G.rot[1] = r[1]; G.k = ik(t); })
+    .on("end", () => { flying = false; syncZoom(); idleUntil = performance.now() + 7000; if (msg) toast(msg); })
+    .on("interrupt", () => { flying = false; });
+}
+function showPin(ll){
+  root.selectAll("g.spin").remove();
+  const [x, y] = projection(ll);
+  const g = root.append("g").attr("class", "spin").attr("transform", `translate(${x},${y})`).style("pointer-events", "none")
+    .append("g").attr("transform", `scale(${1/k})`);
+  g.append("circle").attr("class", "pulse").attr("r", 7);
+  g.append("circle").attr("class", "pulse b").attr("r", 7);
+  g.append("circle").attr("class", "core").attr("r", 4.5);
+  const pin = root.select("g.spin");
+  setTimeout(() => pin.transition().duration(1200).style("opacity", 0).remove(), 9000);
+}
+
+addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (modal.classList.contains("show")) return modal.classList.remove("show");
+  if (recPick) return cancelPick();
+  if (recEl.classList.contains("show")) return closeRec();
+  if (adding) return stopAdding();
+  back();
+});
+
+/* ---------------- 백업 · 불러오기 ----------------
+   기록(localStorage)과 사진·영상(IndexedDB)을 .wlbk 파일 하나로 내보내고 다시 들여온다.
+   파일 구조: "WLBK1\n" + 머리 길이(10자리) + 머리 JSON + 사진·영상 원본을 이어 붙인 것.
+   원본을 메모리에 한꺼번에 올리지 않도록 Blob을 이어 붙이고, 불러올 때도 파일을 잘라서 읽는다. */
+const BK_MAGIC = "WLBK1\n";
+async function bkExport(){
+  const btn = $("bkSave"); btn.disabled = true; toast("백업 파일을 만드는 중…", 0);
+  try {
+    const recs = await mTx("readonly", st => st.getAll());
+    const parts = [], media = []; let off = 0;
+    for (const r of recs || []) {
+      const f = {}, blobs = {};
+      for (const [k, v] of Object.entries(r)) {
+        if (v instanceof Blob) { blobs[k] = { o: off, s: v.size, t: v.type }; parts.push(v); off += v.size; }
+        else f[k] = v;
+      }
+      media.push({ f, blobs });
+    }
+    const head = JSON.stringify({ v: 1, app: "kangs-travel", created: new Date().toISOString(), db: DB, media });
+    const hb = new TextEncoder().encode(head);
+    const file = new Blob([BK_MAGIC, String(hb.length).padStart(10, "0"), hb, ...parts], { type: "application/octet-stream" });
+    const d = new Date(), p2 = n => String(n).padStart(2, "0");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file);
+    a.download = `kangs-travel-backup-${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.wlbk`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    const mb = (file.size / 1048576).toFixed(file.size > 1048576 * 10 ? 0 : 1);
+    toast(`백업 파일을 저장했어요 · 사진·영상 ${media.length}개 · ${mb}MB`, 4000);
+  } catch (e) {
+    console.error(e); toast("백업 파일을 만들지 못했어요", 4000);
+  } finally { btn.disabled = false; }
+}
+async function bkImport(file){
+  try {
+    if (await file.slice(0, 6).text() !== BK_MAGIC) return toast("백업 파일(.wlbk)이 아니에요", 4000);
+    const len = parseInt(await file.slice(6, 16).text(), 10);
+    const head = JSON.parse(await file.slice(16, 16 + len).text());
+    if (!head?.db?.countries) return toast("백업 파일 내용을 읽지 못했어요", 4000);
+    const nC = head.db.countries.length, nM = head.media.length;
+    const when = head.created ? new Date(head.created).toLocaleString("ko-KR") : "";
+    if (!await askYes("백업 파일에서 불러올까요?",
+      `${when} 백업 · 나라 ${nC}곳 · 사진·영상 ${nM}개\n지금 이 브라우저의 기록은 백업 내용으로 바뀌어요. 사진·영상은 지우지 않고 더해져요.`, "불러오기")) return;
+    $("bkLoad").disabled = true;
+    const base = 16 + len;
+    for (let i = 0; i < nM; i++) {
+      const m = head.media[i], rec = { ...m.f };
+      for (const [k, b] of Object.entries(m.blobs || {})) rec[k] = file.slice(base + b.o, base + b.o + b.s, b.t);
+      if (rec.id == null) continue;
+      toast(`불러오는 중… 사진·영상 ${i + 1} / ${nM}`, 0);
+      await mPut(rec);
+    }
+    DB = head.db; save();
+    toast("불러오기를 마쳤어요 · 화면을 새로 고칩니다", 0);
+    setTimeout(() => location.reload(), 900);
+  } catch (e) {
+    console.error(e); toast("불러오지 못했어요 · 파일이 손상됐을 수 있어요", 4000);
+    $("bkLoad").disabled = false;
+  }
+}
+/* ---------------- 폴더에 반영 ----------------
+   serve.py 로 연 페이지에서만 보인다. 이 브라우저의 기록을 여행기록/records.js 로,
+   사진·영상 원본과 썸네일을 여행기록/ 폴더로 저장한다. 폴더에 이미 같은 파일(이름·크기)이 있으면 그 파일을 쓴다. */
+const api = (path, body, json = true) => fetch(path, { method:"POST", body: json ? JSON.stringify(body) : body })
+  .then(async r => { const o = await r.json().catch(() => ({})); if (!r.ok || o.error) throw new Error(o.error || r.status); return o; });
+const dirOf = p => p.slice(0, p.lastIndexOf("/"));
+const safeName = v => String(v || "기타").replace(/[\\/:*?"<>|]/g, " ").trim() || "기타";
+async function syncFolder(){
+  const btn = $("bkSync"); btn.disabled = true; let ok = false;
+  try {
+    const list = [];   // { m, folder }
+    DB.countries.forEach(c => c.regions.forEach(r => r.cities.forEach(ci => ci.places.forEach(pl => (pl.media || []).forEach(m => {
+      const yr = String(new Date(m.d || Date.parse(pl.start) || Date.now()).getFullYear()).slice(2);
+      list.push({ m, folder: `여행기록/${yr}년 ${safeName(r.name)}` });
+    })))));
+    toast("폴더와 맞춰 보는 중…", 0);
+    const recs = new Map();
+    for (const x of list) { const r = await mGet(x.m.id).catch(() => null); if (r) recs.set(x.m.id, r); }
+    // 1) 경로가 없는 것: 폴더에서 같은 파일을 찾고, 없으면 원본을 새로 저장
+    const need = list.filter(x => !x.m.p && recs.get(x.m.id)?.blob);
+    const found = need.length ? await api("/api/find", need.map(x => ({ n: x.m.n, s: recs.get(x.m.id).blob.size }))) : {};
+    let nNew = 0, nThumb = 0, nMiss = 0;
+    for (let i = 0; i < need.length; i++) {
+      const x = need[i];
+      if (found[x.m.n]) { x.m.p = found[x.m.n]; continue; }
+      toast(`원본 저장 중 ${i + 1} / ${need.length} · ${x.m.n}`, 0);
+      const p = `${x.folder}/${x.m.n}`;
+      await api(`/api/put?p=${encodeURIComponent(p)}`, recs.get(x.m.id).blob, false);
+      x.m.p = p; nNew++;
+    }
+    // 2) 썸네일: 경로 옆 thumbs/ 폴더에 (이미 있으면 건너뜀)
+    for (const x of list) {
+      const r = recs.get(x.m.id);
+      if (!x.m.p) { nMiss++; continue; }
+      if (x.m.t || !r?.thumb) continue;
+      const t = `${dirOf(x.m.p)}/thumbs/${x.m.n}.jpg`;
+      const o = await api(`/api/put?p=${encodeURIComponent(t)}`, r.thumb, false);
+      x.m.t = t; if (!o.skipped) nThumb++;
+    }
+    save();
+    await api("/api/records", "// 여행 기록 데이터 (사진·영상은 이 폴더의 파일을 경로로 불러옴)\nwindow.WL_SEED = " + JSON.stringify(DB) + ";\n", false);
+    const nM = list.length;
+    ok = true;
+    toast(`폴더에 반영했어요 · 사진·영상 ${nM}개${nNew ? ` · 새 원본 ${nNew}개` : ""}${nThumb ? ` · 새 썸네일 ${nThumb}개` : ""}${nMiss ? ` · 파일 없음 ${nMiss}개` : ""}`, 5000);
+  } catch (e) {
+    console.error(e); toast("폴더에 반영하지 못했어요 · " + (e?.message || e), 5000);
+  } finally { btn.disabled = false; }
+  return ok;
+}
+async function publishShare(){
+  if (!await askYes("공유 사이트에 올릴까요?", "폴더에 반영한 뒤, 사진을 줄여 GitHub 공유 사이트에 올려요.\n새 사진이 많으면 몇 분 걸릴 수 있어요.", "올리기")) return;
+  const btn = $("bkPub"); btn.disabled = true;
+  try {
+    if (!await syncFolder()) return;
+    toast("공유 사이트에 올리는 중… 창을 닫지 마세요", 0);
+    const o = await api("/api/publish", {});
+    toast(o.msg || "공유 사이트에 올렸어요", 8000);
+  } catch (e) {
+    console.error(e); toast("올리지 못했어요 · " + (e?.message || e), 8000);
+  } finally { btn.disabled = false; }
+}
+$("bkSync").onclick = syncFolder;
+$("bkPub").onclick = publishShare;
+if (!VIEW) fetch("/api/ping").then(r => r.ok && r.json()).then(o => { if (o?.ok) $("bkSync").hidden = $("bkPub").hidden = false; }).catch(() => {});
+
+$("bkSave").onclick = bkExport;
+$("bkLoad").onclick = () => $("bkIn").click();
+$("bkIn").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) bkImport(f); };
+</script>
+</body>
+</html>
